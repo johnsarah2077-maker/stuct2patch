@@ -138,6 +138,8 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 @interface KHNodeListViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *delays;
+@property (nonatomic, strong) UISegmentedControl *sortControl;
+@property (nonatomic, assign) NSInteger sortMode;   // 0 = 默认, 1 = 按延迟
 @property (nonatomic, assign) BOOL measuring;
 @end
 
@@ -161,6 +163,28 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
                                          style:UIBarButtonItemStylePlain
                                         target:self
                                         action:@selector(measureAll)];
+
+    // Native segmented control: 默认 = subscription order, 按延迟 = latency ascending.
+    UISegmentedControl *sort = [[UISegmentedControl alloc] initWithItems:@[@"默认", @"按延迟"]];
+    sort.selectedSegmentIndex = 0;
+    [sort addTarget:self action:@selector(sortChanged:) forControlEvents:UIControlEventValueChanged];
+    self.sortControl = sort;
+
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 52)];
+    [header addSubview:sort];
+    self.tableView.tableHeaderView = header;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UIView *header = self.tableView.tableHeaderView;
+    if (!header) return;
+    CGRect frame = header.frame;
+    frame.size.width = self.tableView.bounds.size.width;
+    header.frame = frame;
+    self.sortControl.frame = CGRectMake(20, 8, frame.size.width - 40, 36);
+    // re-assign so UITableView recomputes the header height
+    self.tableView.tableHeaderView = header;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -172,6 +196,29 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
     return [KHCore shared].nodes;
 }
 
+/** Rows in display order. 默认 = subscription order; 按延迟 = smallest delay
+ *  first, nodes without a result (or unreachable) last, ties keep the
+ *  original order. */
+- (NSArray<KHCoreNode *> *)displayNodes {
+    NSArray<KHCoreNode *> *nodes = self.nodes;
+    if (self.sortMode != 1 || nodes.count <= 1) return nodes;
+    NSMutableArray<KHCoreNode *> *sorted = [nodes mutableCopy];
+    [sorted sortUsingComparator:^NSComparisonResult(KHCoreNode *a, KHCoreNode *b) {
+        NSNumber *da = self.delays[a.name];
+        NSNumber *db = self.delays[b.name];
+        NSInteger va = (da && da.integerValue >= 0) ? da.integerValue : NSIntegerMax;
+        NSInteger vb = (db && db.integerValue >= 0) ? db.integerValue : NSIntegerMax;
+        if (va == vb) return NSOrderedSame;
+        return va < vb ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    return sorted;
+}
+
+- (void)sortChanged:(UISegmentedControl *)control {
+    self.sortMode = control.selectedSegmentIndex;
+    [self.tableView reloadData];
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return self.nodes.count > 0 ? (NSInteger)self.nodes.count : 1;
 }
@@ -180,7 +227,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
     KHCore *core = [KHCore shared];
     if (!core.available) return @"此构建未包含内置核心（KH_WITH_CORE）。";
     if (!core.running) return @"核心未运行：打开「内置核心」开关后节点才可用。";
-    return [NSString stringWithFormat:@"节点切换经 Clash API 实时生效；当前：%@",
+    return [NSString stringWithFormat:@"点节点切换（✓ = 当前）；测速后可用上方分段控件按延迟排序。当前：%@",
             core.selectedNode ?: @"-"];
 }
 
@@ -190,15 +237,19 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
                              initWithStyle:UITableViewCellStyleSubtitle
                              reuseIdentifier:[NSUUID UUID].UUIDString];
     KHCore *core = [KHCore shared];
-    if (self.nodes.count == 0) {
+    NSArray<KHCoreNode *> *rows = [self displayNodes];
+    if (rows.count == 0) {
         cell.textLabel.text = @"没有节点";
         cell.textLabel.textColor = [UIColor secondaryLabelColor];
         cell.detailTextLabel.text = @"先返回上一页导入订阅";
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
     }
-    KHCoreNode *node = self.nodes[(NSUInteger)indexPath.row];
-    cell.textLabel.text = node.name;
+    KHCoreNode *node = rows[(NSUInteger)indexPath.row];
+    BOOL selected = [node.name isEqualToString:core.selectedNode];
+    cell.textLabel.text = selected ? [@"✓ " stringByAppendingString:node.name] : node.name;
+    cell.textLabel.font = selected ? [UIFont boldSystemFontOfSize:16.0]
+                                   : [UIFont systemFontOfSize:16.0];
     cell.textLabel.numberOfLines = 2;
     NSNumber *delay = self.delays[node.name];
     if (delay) {
@@ -212,8 +263,8 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
         cell.detailTextLabel.text = self.measuring ? @"测速中..." : node.type;
         cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
     }
-    cell.accessoryType = [node.name isEqualToString:core.selectedNode]
-        ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    cell.accessoryType = selected ? UITableViewCellAccessoryCheckmark
+                                  : UITableViewCellAccessoryNone;
     cell.tintColor = [UIColor systemBlueColor];
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
@@ -221,8 +272,9 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.row >= (NSInteger)self.nodes.count) return;
-    KHCoreNode *node = self.nodes[(NSUInteger)indexPath.row];
+    NSArray<KHCoreNode *> *rows = [self displayNodes];
+    if (indexPath.row >= (NSInteger)rows.count) return;
+    KHCoreNode *node = rows[(NSUInteger)indexPath.row];
     [[KHCore shared] selectNode:node.name completion:^(NSError * _Nullable error) {
         if (error) {
             UIAlertController *alert =
