@@ -21,9 +21,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: 安装 ldid (ad-hoc 签名)
-        run: brew install ldid || true
-
       - name: 计算版本号
         id: ver
         run: |

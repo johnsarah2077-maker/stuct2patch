@@ -91,12 +91,13 @@ $(BUILDINFO):
 $(OUTPUT): $(SOURCES) $(BUILDINFO)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SOURCES) -o $(OUTPUT)
-	@if command -v ldid >/dev/null 2>&1; then \
-		ldid -S "$(OUTPUT)" && echo "==> ad-hoc signed (ldid)"; \
-	elif command -v codesign >/dev/null 2>&1; then \
+	@if command -v codesign >/dev/null 2>&1; then \
 		codesign --force --sign - "$(OUTPUT)" && echo "==> ad-hoc signed (codesign)"; \
+		codesign --verify --verbose=2 "$(OUTPUT)"; \
+	elif command -v ldid >/dev/null 2>&1; then \
+		ldid -S "$(OUTPUT)" && echo "==> ad-hoc signed (ldid)"; \
 	else \
-		echo "==> WARNING: no signer (ldid/codesign) found - iOS dlopen rejects unsigned dylibs"; \
+		echo "==> WARNING: no signer (codesign/ldid) found - iOS dlopen rejects unsigned dylibs"; \
 	fi
 
 package: all
