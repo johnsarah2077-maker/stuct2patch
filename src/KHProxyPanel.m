@@ -26,20 +26,6 @@ static __weak UIWindow *g_previousKeyWindow = nil;
 
 #pragma mark - Small UI helpers
 
-static UIButton *KHBarButton(NSString *symbolName, UIColor *tint) {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-    button.frame = CGRectMake(0, 0, 34, 34);
-    button.backgroundColor = [UIColor whiteColor];
-    button.layer.cornerRadius = 17.0;
-    button.layer.masksToBounds = YES;
-    UIImageSymbolConfiguration *config =
-        [UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightSemibold];
-    [button setImage:[UIImage systemImageNamed:symbolName withConfiguration:config]
-            forState:UIControlStateNormal];
-    button.tintColor = tint;
-    return button;
-}
-
 static void KHSafePresentActionSheet(UIViewController *presenter,
                                       UIAlertController *sheet,
                                       UIView *sourceView,
@@ -287,7 +273,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 @property (nonatomic, strong) UISwitch *videoSwitch;
 @property (nonatomic, strong) UISwitch *verboseSwitch;
 @property (nonatomic, strong) UISwitch *coreSwitch;
-@property (nonatomic, strong) UIButton *saveButton;
+@property (nonatomic, strong) UIBarButtonItem *saveButton;
 @property (nonatomic, strong) NSMutableArray<NSString *> *statusLines;
 @property (nonatomic, assign) NSUInteger pingGeneration;
 
@@ -310,14 +296,18 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
     [super viewDidLoad];
     self.title = @"代理";
 
-    UIButton *close = KHBarButton(@"xmark", [UIColor darkGrayColor]);
-    [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:close];
-
-    UIButton *save = KHBarButton(@"checkmark", [UIColor systemBlueColor]);
-    [save addTarget:self action:@selector(saveTapped) forControlEvents:UIControlEventTouchUpInside];
+    // Native text bar buttons (system appearance, adapts to Liquid Glass).
+    self.navigationItem.leftBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"关闭"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(closeTapped)];
+    UIBarButtonItem *save = [[UIBarButtonItem alloc] initWithTitle:@"保存"
+                                                             style:UIBarButtonItemStyleDone
+                                                            target:self
+                                                            action:@selector(saveTapped)];
     self.saveButton = save;
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:save];
+    self.navigationItem.rightBarButtonItem = save;
 
     self.statusLines = [NSMutableArray array];
     [self.tableView reloadData];
@@ -348,9 +338,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
     NSInteger port = [self.portField.text integerValue];
     BOOL valid = host.length > 0 && port > 0 && port <= 65535;
     if ([KHSettings shared].coreEnabled) valid = YES;   // 核心模式下手动字段可不填
-    self.saveButton.enabled = valid;
-    self.saveButton.tintColor = valid ? [UIColor systemBlueColor] : [UIColor systemGray3Color];
-    self.saveButton.backgroundColor = valid ? [UIColor whiteColor] : [UIColor systemGray5Color];
+    self.saveButton.enabled = valid;   // 置灰 = 还不能保存（服务器为空等）
 }
 
 - (void)refreshStatuses {

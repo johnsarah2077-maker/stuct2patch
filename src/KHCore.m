@@ -32,6 +32,7 @@ NSString * const KHCoreSelectorName = @"proxy";
 @implementation KHCore {
     dispatch_queue_t _queue;
     BOOL _coreSetup;
+    NSString *_loadedNodesJSON;
 }
 
 + (instancetype)shared {
@@ -50,7 +51,12 @@ NSString * const KHCoreSelectorName = @"proxy";
         _clashPort = KHCoreDefaultClashPort;
         _secret = [self randomHex16];
         _nodes = @[];
-        [self reloadNodes];
+        // NOTE: do not touch KHSettings here. +shared can be reached from
+        // KHRuntimeConfig's publish during KHSettings' own dispatch_once
+        // block; calling back into +[KHSettings shared] there re-enters the
+        // once token and libdispatch kills the process with
+        // "trying to lock recursively". Nodes are synced lazily instead.
+        _loadedNodesJSON = nil;
     }
     return self;
 }
@@ -73,8 +79,17 @@ NSString * const KHCoreSelectorName = @"proxy";
     return hex;
 }
 
+- (NSArray<KHCoreNode *> *)nodes {
+    NSString *json = [KHSettings shared].coreNodesJSON ?: @"";
+    if (_loadedNodesJSON == nil || ![_loadedNodesJSON isEqualToString:json]) {
+        [self reloadNodes];
+    }
+    return _nodes;
+}
+
 - (void)reloadNodes {
-    NSString *json = [KHSettings shared].coreNodesJSON;
+    NSString *json = [KHSettings shared].coreNodesJSON ?: @"";
+    _loadedNodesJSON = [json copy];
     if (!json.length) {
         self.nodes = @[];
         return;
