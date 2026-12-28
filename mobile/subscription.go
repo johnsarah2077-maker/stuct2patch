@@ -39,6 +39,17 @@ func ParseSubscription(content string) (string, error) {
 		}
 		nodes = parseURIList(body)
 	}
+	// Subscription providers add info pseudo-nodes such as "剩余流量：95 GB",
+	// "距离下次重置剩余：3 天", "套餐到期：2027-01-01". They parse as normal
+	// vless entries but are not selectable proxies — drop them.
+	filtered := make([]Node, 0, len(nodes))
+	for _, n := range nodes {
+		if isInfoNode(n.Name) {
+			continue
+		}
+		filtered = append(filtered, n)
+	}
+	nodes = filtered
 	if len(nodes) == 0 {
 		return "", errors.New("no supported nodes found")
 	}
@@ -54,6 +65,26 @@ func looksLikeClashYAML(text string) bool {
 	for _, line := range strings.Split(text, "\n") {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "proxies:") || strings.HasPrefix(t, "proxy-groups:") {
+			return true
+		}
+	}
+	return false
+}
+
+// isInfoNode reports whether a subscription entry is a traffic/expiry banner
+// rather than a real proxy.
+func isInfoNode(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, kw := range []string{"剩余流量", "距离下次", "套餐到期", "到期时间", "过期时间", "过期", "重置", "官网", "最新网址", "流量告警"} {
+		if strings.Contains(name, kw) {
+			return true
+		}
+	}
+	lower := strings.ToLower(name)
+	for _, kw := range []string{"expire", "traffic", "website", "reset"} {
+		if strings.Contains(lower, kw) {
 			return true
 		}
 	}

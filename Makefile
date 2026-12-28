@@ -70,7 +70,8 @@ all: $(OUTPUT)
 core:
 	@mkdir -p build
 	GOFLAGS=-mod=mod go mod tidy
-	$(GOMOBILE) bind -v -target ios -libname=keyholecore -tags "$(CORE_TAGS)" ./mobile
+	$(GOMOBILE) bind -v -target ios -libname=keyholecore -tags "$(CORE_TAGS)" \
+		-ldflags "-s -w -X github.com/sagernet/sing-box/constant.Version=v1.13.7" ./mobile
 	@found=""; \
 	for d in *.xcframework mobile/*.xcframework; do \
 	  if [ -d "$$d" ]; then found="$$d"; break; fi; \

@@ -390,7 +390,11 @@ static NSString *KHURLEncode(NSString *value) {
         if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
             NSInteger code = [(NSHTTPURLResponse *)response statusCode];
             if (code < 200 || code >= 300) {
-                NSString *message = [NSString stringWithFormat:@"Clash API HTTP %ld", (long)code];
+                NSString *bodyText = data.length
+                    ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
+                if (bodyText.length > 160) bodyText = [bodyText substringToIndex:160];
+                NSString *message = [NSString stringWithFormat:@"Clash API HTTP %ld %@",
+                                     (long)code, bodyText ?: @""];
                 completion(nil, [self errorWithMessage:message]);
                 return;
             }
@@ -431,6 +435,9 @@ static NSString *KHURLEncode(NSString *value) {
                  completion:(void (^ _Nullable)(NSInteger milliseconds,
                                                  NSString * _Nullable detail))completion {
     void (^finish)(NSInteger, NSString *) = ^(NSInteger ms, NSString *detail) {
+        KHLogWrite(KHLogLevelInfo, @"core", @"延迟 %@ → %@", name,
+                    ms >= 0 ? [NSString stringWithFormat:@"%ld 毫秒", (long)ms]
+                            : (detail ?: @"失败"));
         if (completion) {
             dispatch_async(dispatch_get_main_queue(), ^{ completion(ms, detail); });
         }
