@@ -10,7 +10,7 @@
 NSString * const KHCoreLoopbackHost = @"127.0.0.1";
 const NSInteger KHCoreDefaultSocksPort = 10808;
 const NSInteger KHCoreDefaultClashPort = 9090;
-NSString * const KHCoreDelayTestURL = @"http://www.gstatic.com/generate_204";
+NSString * const KHCoreDelayTestURL = @"https://www.gstatic.com/generate_204";
 NSString * const KHCoreSelectorName = @"proxy";
 
 @interface KHCoreNode ()

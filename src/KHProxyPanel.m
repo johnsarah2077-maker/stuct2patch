@@ -179,12 +179,17 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
     [super viewDidLayoutSubviews];
     UIView *header = self.tableView.tableHeaderView;
     if (!header) return;
-    CGRect frame = header.frame;
-    frame.size.width = self.tableView.bounds.size.width;
-    header.frame = frame;
-    self.sortControl.frame = CGRectMake(20, 8, frame.size.width - 40, 36);
-    // re-assign so UITableView recomputes the header height
-    self.tableView.tableHeaderView = header;
+    CGFloat width = self.tableView.bounds.size.width;
+    // Assign tableHeaderView ONLY when its width actually changes. Assigning
+    // it on every layout pass re-triggers layout and loops forever, which
+    // hangs the main thread the moment this screen appears.
+    if (fabs(header.frame.size.width - width) > 0.5) {
+        CGRect frame = header.frame;
+        frame.size.width = width;
+        header.frame = frame;
+        self.tableView.tableHeaderView = header;
+    }
+    self.sortControl.frame = CGRectMake(20, 8, MAX(0, width - 40), 36);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
