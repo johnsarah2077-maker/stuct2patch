@@ -50,6 +50,7 @@ jobs:
           go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
           go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          GOFLAGS=-mod=mod go mod tidy
           "$(go env GOPATH)/bin/gomobile" version || true
 
       - name: Build embedded core (gomobile)

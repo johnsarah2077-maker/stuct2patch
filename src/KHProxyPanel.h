@@ -16,6 +16,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)present;
 + (void)dismiss;
 
+/** YES for Keyhole's own panel window (the gesture hook must not attach to it). */
++ (BOOL)isPanelWindow:(UIWindow *)window;
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -43,8 +43,10 @@ CFLAGS := \
 	-Wl,-install_name,@rpath/Keyhole.dylib \
 	-Wl,-undefined,dynamic_lookup
 
-ifeq ($(WITH_CORE),1)
 CORE_SLICE := $(shell ls -d $(CORE_XCFRAMEWORK)/ios* 2>/dev/null | head -1)
+ifeq ($(WITH_CORE),1)
+# `make core` itself must be able to run before the xcframework exists.
+ifneq ($(filter core,$(MAKECMDGOALS)),core)
 ifeq ($(CORE_SLICE),)
 $(error WITH_CORE=1 but $(CORE_XCFRAMEWORK) has no ios slice - run 'make core' first, or build with WITH_CORE=0)
 endif
@@ -54,6 +56,7 @@ CFLAGS += \
 	-F"$(CORE_SLICE)" \
 	-framework $(CORE_FRAMEWORK_NAME) \
 	-Wl,-force_load,$(CORE_FRAMEWORK)/$(CORE_FRAMEWORK_NAME)
+endif
 endif
 
 .PHONY: all core package verify clean

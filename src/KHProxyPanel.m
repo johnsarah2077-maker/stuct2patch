@@ -1011,9 +1011,15 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     g_previousKeyWindow = [UIApplication sharedApplication].keyWindow;
 #pragma clang diagnostic pop
-    [window makeKeyAndVisible];
+    // Mark the window before it becomes key/visible so the gesture hook's
+    // window observer can tell it apart from host windows and skip it.
     g_panelWindow = window;
+    [window makeKeyAndVisible];
     KHLogWrite(KHLogLevelInfo, @"panel", @"设置面板已打开 (v%@)", KHFullVersionString());
+}
+
++ (BOOL)isPanelWindow:(UIWindow *)window {
+    return window != nil && window == g_panelWindow;
 }
 
 + (void)dismiss {
