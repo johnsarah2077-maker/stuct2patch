@@ -16,7 +16,7 @@ permissions:
 jobs:
   build:
     name: 编译 arm64 dylib
-    runs-on: xcode-27
+    runs-on: macos-26
     steps:
       - name: Checkout
         uses: actions/checkout@v4
