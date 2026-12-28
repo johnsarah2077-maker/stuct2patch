@@ -53,6 +53,7 @@ endif
 CORE_FRAMEWORK := $(CORE_SLICE)/$(CORE_FRAMEWORK_NAME).framework
 CFLAGS += \
 	-DKH_WITH_CORE=1 \
+	-fmodules \
 	-F"$(CORE_SLICE)" \
 	-framework $(CORE_FRAMEWORK_NAME) \
 	-Wl,-force_load,$(CORE_FRAMEWORK)/$(CORE_FRAMEWORK_NAME)
