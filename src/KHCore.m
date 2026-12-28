@@ -34,6 +34,7 @@ NSString * const KHCoreSelectorName = @"proxy";
     dispatch_queue_t _queue;
     BOOL _coreSetup;
     NSString *_loadedNodesJSON;
+    unsigned long long _coreLogOffset;
 }
 
 + (instancetype)shared {
@@ -211,8 +212,9 @@ static NSString *KHURLEncode(NSString *value) {
 #endif
 }
 
-/** sing-box writes its own log to <workdir>/sing-box.log. Copy the tail into
- *  Keyhole's ring log so "查看运行日志" / copy shows core-side errors too. */
+/** sing-box writes its own log to <workdir>/sing-box.log. Copy new lines into
+ *  Keyhole's ring log (incremental, by byte offset) so "查看运行日志" / copy
+ *  shows core-side errors too. */
 - (void)dumpCoreLogTail {
     NSString *base = NSTemporaryDirectory() ?: @"/tmp";
     NSString *path = [[base stringByAppendingPathComponent:@"keyhole-core"]
@@ -221,18 +223,21 @@ static NSString *KHURLEncode(NSString *value) {
     if (!handle) return;
     @try {
         unsigned long long size = [handle seekToEndOfFile];
-        unsigned long long tail = 8192;
-        [handle seekToFileOffset:size > tail ? size - tail : 0];
-        NSData *data = [handle readDataToEndOfFile];
-        [handle closeFile];
-        NSString *text = data.length
-            ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
-        if (!text.length) return;
-        for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
-            NSString *trimmed = [line stringByTrimmingCharactersInSet:
-                                 [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if (trimmed.length) KHLogWrite(KHLogLevelInfo, @"sbox", @"%@", trimmed);
+        if (size > 0 && size > _coreLogOffset) {
+            [handle seekToFileOffset:_coreLogOffset];
+            NSData *data = [handle readDataToEndOfFile];
+            _coreLogOffset = size;
+            NSString *text = data.length
+                ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+            if (text.length) {
+                for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+                    NSString *trimmed = [line stringByTrimmingCharactersInSet:
+                                         [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                    if (trimmed.length) KHLogWrite(KHLogLevelInfo, @"sbox", @"%@", trimmed);
+                }
+            }
         }
+        [handle closeFile];
     } @catch (NSException *exception) {
         // ignore: logging must never break the core
     }
@@ -470,6 +475,9 @@ static NSString *KHURLEncode(NSString *value) {
         KHLogWrite(KHLogLevelInfo, @"core", @"延迟 %@ → %@", name,
                     ms >= 0 ? [NSString stringWithFormat:@"%ld 毫秒", (long)ms]
                             : (detail ?: @"失败"));
+        if (ms < 0) {
+            [self dumpCoreLogTail];   // surface the core-side dial error
+        }
         if (completion) {
             dispatch_async(dispatch_get_main_queue(), ^{ completion(ms, detail); });
         }

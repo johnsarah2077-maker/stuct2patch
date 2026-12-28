@@ -87,6 +87,14 @@ func BuildConfig(nodesJSON string, selected string, socksPort int32, clashPort i
 	}
 	config := map[string]any{
 		"log": logOptions,
+		// A DNS server + default_domain_resolver are needed so sing-box can
+		// resolve outbound server domains (and url-test hostnames). Without
+		// them sing-box 1.13 fails dialing any domain-named node immediately.
+		"dns": map[string]any{
+			"servers": []any{
+				map[string]any{"type": "local", "tag": "dns-local"},
+			},
+		},
 		"inbounds": []any{
 			map[string]any{
 				"type":        "mixed",
@@ -97,8 +105,9 @@ func BuildConfig(nodesJSON string, selected string, socksPort int32, clashPort i
 		},
 		"outbounds": allOutbounds,
 		"route": map[string]any{
-			"final":                 "proxy",
-			"auto_detect_interface": false,
+			"final":                   "proxy",
+			"auto_detect_interface":   false,
+			"default_domain_resolver": map[string]any{"server": "dns-local"},
 			"rules": []any{
 				map[string]any{"ip_is_private": true, "outbound": "direct"},
 			},
