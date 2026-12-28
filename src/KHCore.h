@@ -1,0 +1,79 @@
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/** Loopback endpoint the embedded core listens on (SOCKS5 + HTTP mixed inbound). */
+FOUNDATION_EXPORT NSString * const KHCoreLoopbackHost;
+FOUNDATION_EXPORT const NSInteger KHCoreDefaultSocksPort;   // 10808
+FOUNDATION_EXPORT const NSInteger KHCoreDefaultClashPort;   // 9090
+FOUNDATION_EXPORT NSString * const KHCoreDelayTestURL;
+FOUNDATION_EXPORT NSString * const KHCoreSelectorName;      // "proxy"
+
+/** One parsed subscription node. */
+@interface KHCoreNode : NSObject
+@property (nonatomic, copy, readonly) NSString *name;
+@property (nonatomic, copy, readonly) NSString *type;
+@end
+
+/**
+ * Embedded sing-box core.
+ *
+ * When enabled, the core listens on 127.0.0.1:10808 (mixed inbound) and the
+ * existing proxy plumbing treats that address as the active proxy — the
+ * profile fields are bypassed (see KHRuntimeConfig.coreActive). Subscriptions,
+ * latency tests and node switching go through sing-box's Clash API on
+ * 127.0.0.1:9090.
+ *
+ * Built without the core (KH_WITH_CORE unset) every call fails with a clear
+ * error and `available` is NO; the rest of the tweak keeps working.
+ */
+@interface KHCore : NSObject
+
++ (instancetype)shared;
+
+@property (nonatomic, readonly) BOOL available;
+@property (atomic, readonly) BOOL running;
+@property (nonatomic, readonly) NSInteger socksPort;
+@property (nonatomic, readonly) NSInteger clashPort;
+@property (nonatomic, copy, readonly) NSArray<KHCoreNode *> *nodes;
+@property (nonatomic, copy, readonly, nullable) NSString *selectedNode;
+
+/** Starts the core if coreEnabled && nodes exist and it is not running yet. */
+- (void)startIfNeeded;
+
+/** Start (or restart) the core with the current node list. */
+- (void)startWithCompletion:(void (^ _Nullable)(NSError * _Nullable error))completion;
+
+/** Stop the core. */
+- (void)stop;
+
+/** Rebuild config from the current nodes and restart if it was running. */
+- (void)reloadWithCompletion:(void (^ _Nullable)(NSError * _Nullable error))completion;
+
+/** Download the subscription URL (bypassing our own proxy hooks), parse it
+ *  and persist the node list. Restarts the core when it is running. */
+- (void)importSubscriptionFromURL:(NSString *)url
+                       completion:(void (^ _Nullable)(NSError * _Nullable error,
+                                                       NSUInteger count))completion;
+
+/** Import subscription text that was pasted / read from a file. */
+- (void)importSubscriptionText:(NSString *)text
+                    completion:(void (^ _Nullable)(NSError * _Nullable error,
+                                                    NSUInteger count))completion;
+
+/** Switch the selector to the given node (Clash API PUT). Persisted. */
+- (void)selectNode:(NSString *)name
+        completion:(void (^ _Nullable)(NSError * _Nullable error))completion;
+
+/** Latency test through the Clash API for one node. milliseconds < 0 on failure. */
+- (void)measureDelayForNode:(NSString *)name
+                 completion:(void (^ _Nullable)(NSInteger milliseconds,
+                                                 NSString * _Nullable detail))completion;
+
+/** Latency test for every node, sequentially. name -> milliseconds (or -1). */
+- (void)measureAllDelaysWithCompletion:
+    (void (^ _Nullable)(NSDictionary<NSString *, NSNumber *> *results))completion;
+
+@end
+
+NS_ASSUME_NONNULL_END

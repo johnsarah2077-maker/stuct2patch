@@ -1,0 +1,101 @@
+name: Build Keyhole
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      with_core:
+        description: '嵌入 sing-box 核心（gomobile 编译，较慢）'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 编译 arm64 dylib
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 计算版本号
+        id: ver
+        run: |
+          V="0.1.0-dev.${{ github.run_number }}"
+          B="$(git rev-parse --short HEAD)"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "build=$B" >> "$GITHUB_OUTPUT"
+          echo "==> Keyhole $V+$B"
+
+      - name: 选择最新 Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort | tail -1 || true)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE/Contents/Developer"; fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Set up Go
+        if: ${{ github.event_name == 'push' || inputs.with_core }}
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install gomobile
+        if: ${{ github.event_name == 'push' || inputs.with_core }}
+        run: |
+          go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
+          go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          "$(go env GOPATH)/bin/gomobile" version || true
+
+      - name: Build embedded core (gomobile)
+        if: ${{ github.event_name == 'push' || inputs.with_core }}
+        run: |
+          "$(go env GOPATH)/bin/gomobile" init
+          make core
+
+      - name: Dump core framework layout + header
+        if: ${{ github.event_name == 'push' || inputs.with_core }}
+        run: |
+          echo "== xcframework =="
+          ls -la build/Keyholecore.xcframework || true
+          find build/Keyholecore.xcframework -maxdepth 4 2>/dev/null | head -60 || true
+          echo "== generated headers =="
+          for f in $(find build/Keyholecore.xcframework -name '*.h' 2>/dev/null | head -5); do
+            echo "--- $f"
+            grep -n "@protocol\|@interface\|FOUNDATION_EXPORT" "$f" | head -80 || true
+          done
+
+      - name: 编译 + 打包 dylib
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          BUILD_ID: ${{ steps.ver.outputs.build }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.with_core }}" = "true" ]; then
+            WITH_CORE=1 make package
+          else
+            WITH_CORE=0 make package
+          fi
+
+      - name: 校验产物
+        run: |
+          make verify
+          ls -lh build
+          cat build/VERSION.txt
+
+      - name: 上传 dylib / zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Keyhole-${{ steps.ver.outputs.version }}
+          path: |
+            build/Keyhole.dylib
+            build/Keyhole-${{ steps.ver.outputs.version }}.dylib
+            build/Keyhole.zip
+            build/Keyhole-${{ steps.ver.outputs.version }}.zip
+            build/VERSION.txt
+          if-no-files-found: error
+          retention-days: 14

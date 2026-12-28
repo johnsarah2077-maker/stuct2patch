@@ -1,0 +1,776 @@
+#import "PPPProxyPanel.h"
+#import "PPPSettings.h"
+#import "PPPRuntimeConfig.h"
+#import "PPPSocketHook.h"
+#import "PPPAVRelay.h"
+#import "PPPLog.h"
+#import "PPPVersion.h"
+
+#import <UIKit/UIKit.h>
+
+typedef NS_ENUM(NSInteger, PPPSection) {
+    PPPSectionMaster      = 0,
+    PPPSectionType        = 1,
+    PPPSectionConnection  = 2,
+    PPPSectionAuth        = 3,
+    PPPSectionStored      = 4,
+    PPPSectionAdvanced    = 5,
+    PPPSectionDiagnostics = 6,
+    PPPSectionCount       = 7,
+};
+
+static UIWindow *g_panelWindow = nil;
+static __weak UIWindow *g_previousKeyWindow = nil;
+
+#pragma mark - Small UI helpers
+
+static UIButton *PPPBarButton(NSString *symbolName, UIColor *tint) {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.frame = CGRectMake(0, 0, 34, 34);
+    button.backgroundColor = [UIColor whiteColor];
+    button.layer.cornerRadius = 17.0;
+    button.layer.masksToBounds = YES;
+    UIImageSymbolConfiguration *config =
+        [UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightSemibold];
+    [button setImage:[UIImage systemImageNamed:symbolName withConfiguration:config]
+            forState:UIControlStateNormal];
+    button.tintColor = tint;
+    return button;
+}
+
+static void PPPSafePresentActionSheet(UIViewController *presenter,
+                                      UIAlertController *sheet,
+                                      UIView *sourceView,
+                                      UIBarButtonItem *barButton) {
+    UIPopoverPresentationController *popover = sheet.popoverPresentationController;
+    if (popover) {
+        if (barButton) {
+            popover.barButtonItem = barButton;
+        } else {
+            UIView *source = (sourceView && sourceView.window) ? sourceView : presenter.view;
+            popover.sourceView = source;
+            popover.sourceRect = (source == sourceView)
+                ? sourceView.bounds
+                : CGRectMake(source.bounds.size.width / 2.0,
+                             source.bounds.size.height / 2.0, 1, 1);
+        }
+    }
+    [presenter presentViewController:sheet animated:YES completion:nil];
+}
+
+#pragma mark - Log viewer
+
+@interface PPPLogViewController : UIViewController
+@property (nonatomic, strong) UITextView *textView;
+@end
+
+@implementation PPPLogViewController
+
+- (void)loadView {
+    UIView *root = [[UIView alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    root.backgroundColor = [UIColor systemBackgroundColor];
+    UITextView *textView = [[UITextView alloc] init];
+    textView.translatesAutoresizingMaskIntoConstraints = NO;
+    textView.editable = NO;
+    textView.selectable = YES;
+    textView.alwaysBounceVertical = YES;
+    textView.font = [UIFont monospacedSystemFontOfSize:11.0 weight:UIFontWeightRegular];
+    textView.backgroundColor = [UIColor systemBackgroundColor];
+    textView.textColor = [UIColor labelColor];
+    [root addSubview:textView];
+    [NSLayoutConstraint activateConstraints:@[
+        [textView.leadingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.leadingAnchor],
+        [textView.trailingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.trailingAnchor],
+        [textView.topAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.topAnchor],
+        [textView.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+    ]];
+    self.view = root;
+    self.textView = textView;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"运行日志";
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"操作"
+                                         style:UIBarButtonItemStylePlain
+                                        target:self
+                                        action:@selector(showActions)];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reloadLog];
+}
+
+- (void)reloadLog {
+    NSString *text = [NSString stringWithFormat:@"%@\n\n──── 日志 ────\n%@",
+                      PPPLogDiagnosticsReport(), PPPLogAllLines()];
+    self.textView.text = text;
+    if (text.length) {
+        [self.textView scrollRangeToVisible:NSMakeRange(text.length - 1, 1)];
+    }
+}
+
+- (void)showActions {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"日志操作"
+                                                                   message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:@"刷新" style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *a) { [weakSelf reloadLog]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"复制全部日志" style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *a) {
+        [UIPasteboard generalPasteboard].string = PPPLogAllLines();
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"复制诊断摘要" style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *a) {
+        [UIPasteboard generalPasteboard].string = PPPLogDiagnosticsReport();
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"清空日志" style:UIAlertActionStyleDestructive
+                                             handler:^(UIAlertAction *a) {
+        PPPLogClear();
+        [weakSelf reloadLog];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"重置连接统计" style:UIAlertActionStyleDestructive
+                                             handler:^(UIAlertAction *a) {
+        PPPLogResetStats();
+        [weakSelf reloadLog];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    PPPSafePresentActionSheet(self, sheet, nil, self.navigationItem.rightBarButtonItem);
+}
+
+@end
+
+#pragma mark - Panel view controller
+
+@interface PPPProxyPanelViewController : UIViewController
+    <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
+
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UITextField *serverField;
+@property (nonatomic, strong) UITextField *portField;
+@property (nonatomic, strong) UITextField *userField;
+@property (nonatomic, strong) UITextField *passField;
+@property (nonatomic, strong) UISwitch *masterSwitch;
+@property (nonatomic, strong) UISwitch *socketSwitch;
+@property (nonatomic, strong) UISwitch *quicSwitch;
+@property (nonatomic, strong) UISwitch *videoSwitch;
+@property (nonatomic, strong) UISwitch *verboseSwitch;
+@property (nonatomic, strong) UIButton *saveButton;
+@property (nonatomic, strong) NSMutableArray<NSString *> *statusLines;
+@property (nonatomic, assign) NSUInteger pingGeneration;
+
+@end
+
+@implementation PPPProxyPanelViewController
+
+- (void)loadView {
+    UITableView *tableView = [[UITableView alloc] initWithFrame:[UIScreen mainScreen].bounds
+                                                          style:UITableViewStyleInsetGrouped];
+    tableView.dataSource = self;
+    tableView.delegate = self;
+    tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    tableView.rowHeight = 48.0;
+    self.view = tableView;
+    self.tableView = tableView;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"代理";
+
+    UIButton *close = PPPBarButton(@"xmark", [UIColor darkGrayColor]);
+    [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:close];
+
+    UIButton *save = PPPBarButton(@"checkmark", [UIColor systemBlueColor]);
+    [save addTarget:self action:@selector(saveTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.saveButton = save;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:save];
+
+    self.statusLines = [NSMutableArray array];
+    [self.tableView reloadData];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self updateSaveButton];
+    [self refreshStatuses];
+}
+
+#pragma mark - Data sync
+
+/** Keep edits in the model so a table reload (type switch, ping result) does not
+ *  discard text the user has already typed. Persisted only on "Save". */
+- (void)syncFieldsToProfile {
+    PPPProxyProfile *p = [PPPSettings shared].activeProfile;
+    if (!p) return;
+    p.host = self.serverField.text ?: @"";
+    p.port = [self.portField.text integerValue];
+    p.username = self.userField.text ?: @"";
+    p.password = self.passField.text ?: @"";
+}
+
+- (void)updateSaveButton {
+    NSString *host = [self.serverField.text stringByTrimmingCharactersInSet:
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSInteger port = [self.portField.text integerValue];
+    BOOL valid = host.length > 0 && port > 0 && port <= 65535;
+    self.saveButton.enabled = valid;
+    self.saveButton.tintColor = valid ? [UIColor systemBlueColor] : [UIColor systemGray3Color];
+    self.saveButton.backgroundColor = valid ? [UIColor whiteColor] : [UIColor systemGray5Color];
+}
+
+- (void)refreshStatuses {
+    PPPSettings *settings = [PPPSettings shared];
+    NSUInteger generation = ++self.pingGeneration;
+    NSInteger count = (NSInteger)settings.profiles.count;
+
+    self.statusLines = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+    for (PPPProxyProfile *p in settings.profiles) {
+        [self.statusLines addObject:[p isValid]
+            ? [NSString stringWithFormat:@"%@, 正在检查...", p.typeName]
+            : @"未配置"];
+    }
+    [self.tableView reloadData];
+
+    for (NSInteger index = 0; index < count; index++) {
+        PPPProxyProfile *profile = settings.profiles[index];
+        if (![profile isValid]) continue;
+        __weak typeof(self) weakSelf = self;
+        PPPMeasureProxyLatency(profile, ^(NSInteger milliseconds, BOOL reachable, NSString *detail) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self || generation != self.pingGeneration) return;
+            if (index >= (NSInteger)self.statusLines.count) return;
+            self.statusLines[index] = reachable
+                ? [NSString stringWithFormat:@"已连接, Ping: %ld 毫秒", (long)milliseconds]
+                : [NSString stringWithFormat:@"无法连接 · %@", detail ?: @"未知错误"];
+            NSIndexPath *path = [NSIndexPath indexPathForRow:index + 1
+                                                  inSection:PPPSectionStored];
+            [self.tableView reloadRowsAtIndexPaths:@[path]
+                                  withRowAnimation:UITableViewRowAnimationNone];
+        });
+    }
+}
+
+#pragma mark - Cell construction
+
+/** Add a borderless input row like Telegram's underlined fields. */
+- (void)addTextFieldToCell:(UITableViewCell *)cell
+               placeholder:(NSString *)placeholder
+                      text:(NSString *)text
+              keyboardType:(UIKeyboardType)keyboardType
+                    secure:(BOOL)secure
+                    assign:(void (^)(UITextField *field))assign {
+    UITextField *field = [[UITextField alloc] init];
+    field.translatesAutoresizingMaskIntoConstraints = NO;
+    field.placeholder = placeholder;
+    field.text = text;
+    field.font = [UIFont systemFontOfSize:17.0];
+    field.keyboardType = keyboardType;
+    field.secureTextEntry = secure;
+    field.autocorrectionType = UITextAutocorrectionTypeNo;
+    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    field.returnKeyType = UIReturnKeyDone;
+    field.delegate = self;
+    [field addTarget:self action:@selector(textDidChange:)
+        forControlEvents:UIControlEventEditingChanged];
+    [cell.contentView addSubview:field];
+    [NSLayoutConstraint activateConstraints:@[
+        [field.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:20.0],
+        [field.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-20.0],
+        [field.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:4.0],
+        [field.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-4.0],
+    ]];
+    if (assign) assign(field);
+}
+
+- (UISwitch *)switchInCell:(UITableViewCell *)cell
+                       on:(BOOL)on
+                   action:(SEL)action {
+    UISwitch *control = [[UISwitch alloc] init];
+    control.on = on;
+    [control addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    cell.accessoryView = control;
+    return control;
+}
+
+- (void)configureStoredCell:(UITableViewCell *)cell
+                    profile:(PPPProxyProfile *)profile
+                      index:(NSInteger)index {
+    PPPSettings *settings = [PPPSettings shared];
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+
+    UILabel *tick = [[UILabel alloc] init];
+    tick.translatesAutoresizingMaskIntoConstraints = NO;
+    tick.text = (index == settings.activeIndex) ? @"✓" : @"";
+    tick.textColor = [UIColor systemBlueColor];
+    tick.font = [UIFont boldSystemFontOfSize:16.0];
+    [cell.contentView addSubview:tick];
+
+    UILabel *title = [[UILabel alloc] init];
+    title.translatesAutoresizingMaskIntoConstraints = NO;
+    title.text = [profile displayAddress];
+    title.font = [UIFont systemFontOfSize:16.0];
+    [cell.contentView addSubview:title];
+
+    UILabel *subtitle = [[UILabel alloc] init];
+    subtitle.translatesAutoresizingMaskIntoConstraints = NO;
+    NSString *status = index < (NSInteger)self.statusLines.count ? self.statusLines[index] : @"";
+    subtitle.text = status;
+    subtitle.font = [UIFont systemFontOfSize:12.0];
+    subtitle.textColor = [status hasPrefix:@"已连接"] ? [UIColor systemBlueColor]
+                                                      : [UIColor secondaryLabelColor];
+    subtitle.numberOfLines = 2;
+    [cell.contentView addSubview:subtitle];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [tick.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16.0],
+        [tick.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
+        [tick.widthAnchor constraintEqualToConstant:20.0],
+        [title.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:38.0],
+        [title.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-46.0],
+        [title.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:7.0],
+        [subtitle.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
+        [subtitle.trailingAnchor constraintEqualToAnchor:title.trailingAnchor],
+        [subtitle.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:1.0],
+    ]];
+
+    UIButton *info = [UIButton buttonWithType:UIButtonTypeInfoLight];
+    info.tintColor = [UIColor systemBlueColor];
+    info.tag = index;
+    [info addTarget:self action:@selector(infoTapped:) forControlEvents:UIControlEventTouchUpInside];
+    cell.accessoryView = info;
+}
+
+- (void)configureCell:(UITableViewCell *)cell atIndexPath:(NSIndexPath *)indexPath {
+    PPPSettings *settings = [PPPSettings shared];
+    PPPProxyProfile *active = settings.activeProfile;
+    __weak typeof(self) weakSelf = self;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.tintColor = [UIColor systemBlueColor];
+
+    switch ((PPPSection)indexPath.section) {
+        case PPPSectionMaster: {
+            cell.textLabel.text = @"使用代理";
+            self.masterSwitch = [self switchInCell:cell on:settings.enabled
+                                            action:@selector(masterChanged:)];
+            break;
+        }
+        case PPPSectionType: {
+            NSArray *names = @[@"SOCKS5", @"HTTP", @"HTTPS"];
+            cell.textLabel.text = names[indexPath.row];
+            cell.accessoryType = (active.type == (PPPProxyType)indexPath.row)
+                ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            break;
+        }
+        case PPPSectionConnection: {
+            if (indexPath.row == 0) {
+                [self addTextFieldToCell:cell placeholder:@"服务器" text:active.host
+                            keyboardType:UIKeyboardTypeURL secure:NO
+                                  assign:^(UITextField *f) { weakSelf.serverField = f; }];
+            } else {
+                NSString *portText = active.port > 0
+                    ? [NSString stringWithFormat:@"%ld", (long)active.port] : @"";
+                [self addTextFieldToCell:cell placeholder:@"端口" text:portText
+                            keyboardType:UIKeyboardTypeNumberPad secure:NO
+                                  assign:^(UITextField *f) { weakSelf.portField = f; }];
+            }
+            break;
+        }
+        case PPPSectionAuth: {
+            if (indexPath.row == 0) {
+                [self addTextFieldToCell:cell placeholder:@"用户名" text:active.username
+                            keyboardType:UIKeyboardTypeDefault secure:NO
+                                  assign:^(UITextField *f) { weakSelf.userField = f; }];
+            } else {
+                [self addTextFieldToCell:cell placeholder:@"密码" text:active.password
+                            keyboardType:UIKeyboardTypeDefault secure:YES
+                                  assign:^(UITextField *f) { weakSelf.passField = f; }];
+            }
+            break;
+        }
+        case PPPSectionStored: {
+            NSInteger count = (NSInteger)settings.profiles.count;
+            NSInteger addRow = 0;
+            NSInteger shareRow = count + 1;
+            if (indexPath.row == addRow) {
+                cell.textLabel.text = @"添加代理";
+                cell.textLabel.textColor = [UIColor systemBlueColor];
+                cell.imageView.image = [UIImage systemImageNamed:@"plus"];
+                cell.imageView.tintColor = [UIColor systemBlueColor];
+                cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            } else if (indexPath.row == shareRow) {
+                cell.textLabel.text = @"分享代理列表";
+                cell.textLabel.textColor = [UIColor systemBlueColor];
+                cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            } else {
+                NSInteger index = indexPath.row - 1;
+                if (index >= 0 && index < count) {
+                    [self configureStoredCell:cell profile:settings.profiles[index] index:index];
+                }
+            }
+            break;
+        }
+        case PPPSectionAdvanced: {
+            if (indexPath.row == 0) {
+                cell.textLabel.text = @"低级 Socket 重定向";
+                cell.detailTextLabel.text = @"SOCKS5 建议开启 · 接管 Cronet / 视频流";
+                self.socketSwitch = [self switchInCell:cell on:settings.socketHookEnabled
+                                                action:@selector(socketChanged:)];
+            } else if (indexPath.row == 1) {
+                cell.textLabel.text = @"阻断 QUIC (UDP/443)";
+                cell.detailTextLabel.text = @"独立于低级重定向生效";
+                self.quicSwitch = [self switchInCell:cell on:settings.blockQUIC
+                                              action:@selector(quicChanged:)];
+            } else {
+                cell.textLabel.text = @"视频代理转发（实验）";
+                cell.detailTextLabel.text = @"只开这一项即可 · 本地环回服务 · 仅视频 CDN";
+                self.videoSwitch = [self switchInCell:cell on:settings.videoRelayEnabled
+                                               action:@selector(videoChanged:)];
+            }
+            break;
+        }
+        case PPPSectionDiagnostics: {
+            if (indexPath.row == 0) {
+                cell.textLabel.text = @"详细日志";
+                cell.detailTextLabel.text = @"记录每条 connect 的细节";
+                self.verboseSwitch = [self switchInCell:cell on:settings.verboseLogging
+                                                 action:@selector(verboseChanged:)];
+            } else if (indexPath.row == 1) {
+                cell.textLabel.text = @"连接统计";
+                cell.detailTextLabel.text = PPPLogDiagnosticsSummary();
+                cell.detailTextLabel.numberOfLines = 2;
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            } else {
+                cell.textLabel.text = @"查看运行日志";
+                cell.textLabel.textColor = [UIColor systemBlueColor];
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            }
+            break;
+        }
+        case PPPSectionCount:
+            break;
+    }
+}
+
+#pragma mark - UITableViewDataSource / Delegate
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return PPPSectionCount;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    switch ((PPPSection)section) {
+        case PPPSectionMaster:      return 1;
+        case PPPSectionType:        return 3;
+        case PPPSectionConnection:  return 2;
+        case PPPSectionAuth:        return 2;
+        case PPPSectionStored:      return (NSInteger)[PPPSettings shared].profiles.count + 2;
+        case PPPSectionAdvanced:    return 3;
+        case PPPSectionDiagnostics: return 3;
+        case PPPSectionCount:       return 0;
+    }
+    return 0;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView
+         cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    // The table is tiny (< 20 rows); fresh cells avoid any reuse-state bugs.
+    BOOL needsSubtitle = (indexPath.section == PPPSectionAdvanced ||
+                          indexPath.section == PPPSectionDiagnostics);
+    UITableViewCell *cell = [[UITableViewCell alloc]
+                             initWithStyle:needsSubtitle ? UITableViewCellStyleSubtitle
+                                                         : UITableViewCellStyleDefault
+                             reuseIdentifier:[NSUUID UUID].UUIDString];
+    [self configureCell:cell atIndexPath:indexPath];
+    return cell;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    switch ((PPPSection)section) {
+        case PPPSectionType:        return @"代理类型";
+        case PPPSectionConnection:  return @"连接信息";
+        case PPPSectionAuth:        return @"认证信息（可选）";
+        case PPPSectionStored:      return @"已存代理";
+        case PPPSectionAdvanced:    return @"高级";
+        case PPPSectionDiagnostics: return @"诊断";
+        default:                    return nil;
+    }
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    switch ((PPPSection)section) {
+        case PPPSectionMaster:
+            return @"代理设置仅对当前应用生效，双指长按可随时重新打开此面板。";
+        case PPPSectionAdvanced:
+            return @"实测结论：三项里**只需要开「视频代理转发」**。上面两项（低级 Socket 重定向、阻断 QUIC）都不是必需的，关着反而少一层 hook、少一类崩溃风险。\n「视频代理转发」单独解决视频：AVPlayer / AVURLAsset 用自己的网络栈加载媒体，代理字典对它无效，所以页面正常而视频永远转圈。\n实现方式：插件在本进程内监听 127.0.0.1 的一个随机端口，只把视频 CDN 与 .m3u8/.mp4 等视频资源改写成 http://127.0.0.1:<端口>/v/…，播放器用普通 HTTP 取流，字节由插件通过带代理的 NSURLSession 流式转发（边收边发，不整包缓冲），m3u8 里的分片与 key 也会一并改写。其它资源一概不动。\n开启后播放一个视频，再看「连接统计」的「视频转发」一段：改写 N · 本地服务 N · 取数 N。若连续失败 6 次，转发会自动暂停 120 秒（视频改走直连），不会一直拖累 App。\n若 App 意外退出，下次启动的「连接统计」里会有「上次运行崩溃」一段，写明信号名与调用栈；如果那一段是空的，说明是系统以 SIGKILL 杀掉（内存或卡死），此时看 [video] 日志里的「上次运行的媒体链路最后几步」，它能指出死在哪一步。\n「阻断 QUIC」独立生效：拦掉 UDP/443 促使连接回退 TCP。「低级 Socket 重定向」才接管 TCP 连接并以 SOCKS5 / HTTP CONNECT 转发。\nSOCKS5 不开低级重定向时，连接由 CFNetwork 的 SOCKSEnable 处理（DNS 在本机解析）。页面或视频打不开时再尝试开启，通常不需要。";
+        case PPPSectionDiagnostics:
+            return [NSString stringWithFormat:
+                    @"PerAppProxy v%@\n日志同时输出到设备控制台（过滤 [PerAppProxy]）。视频无法播放时打开「详细日志」，在「查看运行日志」里检查 SOCKS5 错误码 / HTTP 状态码与失败原因。",
+                    PPPFullVersionString()];
+        default:
+            return nil;
+    }
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    [self syncFieldsToProfile];
+    PPPSettings *settings = [PPPSettings shared];
+
+    if ((PPPSection)indexPath.section == PPPSectionType) {
+        settings.activeProfile.type = (PPPProxyType)indexPath.row;
+        [settings publish];
+        [self refreshStatuses];
+        return;
+    }
+
+    if ((PPPSection)indexPath.section == PPPSectionStored) {
+        NSInteger count = (NSInteger)settings.profiles.count;
+        NSInteger addRow = 0;
+        NSInteger shareRow = count + 1;
+        if (indexPath.row == addRow) {
+            [settings addProfile:[PPPProxyProfile blank]];   // publishes
+            [self refreshStatuses];
+            dispatch_async(dispatch_get_main_queue(), ^{ [self.serverField becomeFirstResponder]; });
+        } else if (indexPath.row == shareRow) {
+            [self shareProxyListFromCell:[tableView cellForRowAtIndexPath:indexPath]];
+        } else {
+            NSInteger index = indexPath.row - 1;
+            if (index >= 0 && index < count) {
+                settings.activeIndex = index;
+                [settings publish];
+                [self refreshStatuses];
+            }
+        }
+        return;
+    }
+
+    if ((PPPSection)indexPath.section == PPPSectionDiagnostics) {
+        if (indexPath.row == 1) {
+            [UIPasteboard generalPasteboard].string = PPPLogDiagnosticsReport();
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"已复制"
+                                                                          message:@"诊断摘要已复制到剪贴板"
+                                                                   preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        } else if (indexPath.row == 2) {
+            PPPLogViewController *logVC = [[PPPLogViewController alloc] init];
+            [self.navigationController pushViewController:logVC animated:YES];
+        }
+    }
+}
+
+#pragma mark - Actions
+
+- (void)textDidChange:(UITextField *)field {
+    [self syncFieldsToProfile];
+    [self updateSaveButton];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    [textField resignFirstResponder];
+    return YES;
+}
+
+- (void)masterChanged:(UISwitch *)control {
+    PPPSettings *settings = [PPPSettings shared];
+    settings.enabled = control.on;
+    [settings publish];
+}
+
+- (void)socketChanged:(UISwitch *)control {
+    PPPSettings *settings = [PPPSettings shared];
+    settings.socketHookEnabled = control.on;
+    [settings publish];
+}
+
+- (void)quicChanged:(UISwitch *)control {
+    PPPSettings *settings = [PPPSettings shared];
+    settings.blockQUIC = control.on;
+    [settings publish];
+}
+
+- (void)videoChanged:(UISwitch *)control {
+    PPPSettings *settings = [PPPSettings shared];
+    settings.videoRelayEnabled = control.on;
+    [settings publish];
+    // Installing is idempotent (dispatch_once). Enabling at runtime must hook
+    // AVFoundation now, otherwise the switch would only take effect on the
+    // next launch — the app has already linked the framework by this point.
+    if (control.on) PPPAVRelayInstall();
+}
+
+- (void)verboseChanged:(UISwitch *)control {
+    PPPSettings *settings = [PPPSettings shared];
+    settings.verboseLogging = control.on;
+    [settings publish];   // also flips PPPLogSetVerbose
+}
+
+- (void)infoTapped:(UIButton *)sender {
+    NSInteger index = sender.tag;
+    PPPSettings *settings = [PPPSettings shared];
+    if (index >= (NSInteger)settings.profiles.count) return;
+    PPPProxyProfile *profile = settings.profiles[index];
+
+    NSString *message = [NSString stringWithFormat:
+        @"%@\n服务器：%@\n端口：%ld\n认证：%@",
+        profile.typeName, profile.host, (long)profile.port,
+        profile.username.length ? profile.username : @"无"];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[profile displayAddress]
+                                                                  message:message
+                                                           preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"复制代理地址" style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *action) {
+        [UIPasteboard generalPasteboard].string = [NSString stringWithFormat:@"%@://%@",
+                                                    [profile.typeName lowercaseString],
+                                                    [profile displayAddress]];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"删除此代理" style:UIAlertActionStyleDestructive
+                                             handler:^(UIAlertAction *action) {
+        [[PPPSettings shared] removeProfileAtIndex:index];  // publishes
+        [self refreshStatuses];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    PPPSafePresentActionSheet(self, sheet, sender, nil);
+}
+
+- (void)shareProxyListFromCell:(UITableViewCell *)cell {
+    NSMutableArray *lines = [NSMutableArray array];
+    for (PPPProxyProfile *profile in [PPPSettings shared].profiles) {
+        [lines addObject:[NSString stringWithFormat:@"%@ %@", profile.typeName, [profile displayAddress]]];
+    }
+    UIActivityViewController *activity =
+        [[UIActivityViewController alloc] initWithActivityItems:@[[lines componentsJoinedByString:@"\n"]]
+                                        applicationActivities:nil];
+    UIPopoverPresentationController *popover = activity.popoverPresentationController;
+    if (popover) {
+        UIView *source = (cell && cell.window) ? cell : self.view;
+        popover.sourceView = source;
+        popover.sourceRect = (source == cell)
+            ? cell.bounds
+            : CGRectMake(source.bounds.size.width / 2.0, source.bounds.size.height / 2.0, 1, 1);
+    }
+    [self presentViewController:activity animated:YES completion:nil];
+}
+
+- (void)saveTapped {
+    [self.view endEditing:YES];
+    [self syncFieldsToProfile];
+    PPPSettings *settings = [PPPSettings shared];
+    PPPProxyProfile *profile = settings.activeProfile;
+
+    if (![profile isValid]) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"配置不完整"
+                                                                      message:@"请填写有效的服务器地址和端口（1–65535）。"
+                                                               preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+
+    [settings save];   // persists + publishes the runtime snapshot
+    PPPLogWrite(PPPLogLevelInfo, @"panel", @"保存配置: 代理 %@ -> %@ %@",
+                settings.enabled ? @"ON" : @"OFF", profile.typeName, [profile displayAddress]);
+
+    // NSURLSession copies its proxy dictionary at creation time. Changing
+    // type / host / port cannot retroactively update sessions the app already
+    // holds, which looks like "the proxy stopped working until I restarted".
+    // Explain it instead of leaving the user guessing.
+    if (PPPConfigChangedOnLastPublish() && !settings.socketHookEnabled) {
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:@"配置已更新"
+            message:@"已建立的 NSURLSession 会继续沿用创建时的代理设置，切换代理类型 / 地址后不会即时生效。\n\n请重启应用（停用再启用插件）让会话重建；或开启「低级 Socket 重定向」——该层每次连接都读取最新配置，可即时生效。"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"好"
+                                                  style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+            [PPPProxyPanel dismiss];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    [PPPProxyPanel dismiss];
+}
+
+- (void)closeTapped {
+    [[PPPSettings shared] reload]; // discard unsaved edits + republish
+    [PPPProxyPanel dismiss];
+}
+
+@end
+
+#pragma mark - PPPProxyPanel (window management)
+
+@implementation PPPProxyPanel
+
++ (void)present {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self present]; });
+        return;
+    }
+    if (g_panelWindow) {
+        PPPLogDebug(@"panel already visible");
+        return;
+    }
+
+    UIWindowScene *scene = nil;
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *candidate in [UIApplication sharedApplication].connectedScenes) {
+            if (candidate.activationState == UISceneActivationStateForegroundActive &&
+                [candidate isKindOfClass:[UIWindowScene class]]) {
+                scene = (UIWindowScene *)candidate;
+                break;
+            }
+        }
+    }
+
+    UIWindow *window;
+    if (scene) {
+        window = [[UIWindow alloc] initWithWindowScene:scene];
+    } else {
+        window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    }
+    window.frame = [UIScreen mainScreen].bounds;
+    window.windowLevel = UIWindowLevelAlert + 100.0;
+    window.backgroundColor = [UIColor clearColor];
+
+    PPPProxyPanelViewController *controller = [[PPPProxyPanelViewController alloc] init];
+    UINavigationController *navigation =
+        [[UINavigationController alloc] initWithRootViewController:controller];
+    window.rootViewController = navigation;
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    g_previousKeyWindow = [UIApplication sharedApplication].keyWindow;
+#pragma clang diagnostic pop
+    [window makeKeyAndVisible];
+    g_panelWindow = window;
+    PPPLogWrite(PPPLogLevelInfo, @"panel", @"设置面板已打开 (v%@)", PPPFullVersionString());
+}
+
++ (void)dismiss {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self dismiss]; });
+        return;
+    }
+    UIWindow *window = g_panelWindow;
+    g_panelWindow = nil;
+    if (!window) return;
+
+    window.hidden = YES;
+    // Restore the host app as key window without triggering our gesture hook
+    // again (it is idempotent, guarded by an associated-object marker).
+    UIWindow *previous = g_previousKeyWindow;
+    if (previous && !previous.hidden) [previous makeKeyAndVisible];
+    PPPLogWrite(PPPLogLevelInfo, @"panel", @"设置面板已关闭");
+}
+
+@end
