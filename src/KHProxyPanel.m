@@ -10,15 +10,16 @@
 #import <UIKit/UIKit.h>
 
 typedef NS_ENUM(NSInteger, KHSection) {
-    KHSectionMaster      = 0,
-    KHSectionCore        = 1,
-    KHSectionType        = 2,
-    KHSectionConnection  = 3,
-    KHSectionAuth        = 4,
-    KHSectionStored      = 5,
-    KHSectionAdvanced    = 6,
-    KHSectionDiagnostics = 7,
-    KHSectionCount       = 8,
+    KHSectionMaster       = 0,
+    KHSectionCore         = 1,
+    KHSectionManualToggle = 2,   // 「手动代理（备用）」折叠入口
+    KHSectionType         = 3,
+    KHSectionConnection   = 4,
+    KHSectionAuth         = 5,
+    KHSectionStored       = 6,
+    KHSectionAdvanced     = 7,
+    KHSectionDiagnostics  = 8,
+    KHSectionCount        = 9,
 };
 
 static UIWindow *g_panelWindow = nil;
@@ -347,6 +348,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 @property (nonatomic, strong) UISwitch *verboseSwitch;
 @property (nonatomic, strong) UISwitch *coreSwitch;
 @property (nonatomic, strong) UIBarButtonItem *saveButton;
+@property (nonatomic, assign) BOOL manualExpanded;   // 「手动代理（备用）」展开状态
 @property (nonatomic, strong) NSMutableArray<NSString *> *statusLines;
 @property (nonatomic, assign) NSUInteger pingGeneration;
 
@@ -399,10 +401,12 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 - (void)syncFieldsToProfile {
     KHProxyProfile *p = [KHSettings shared].activeProfile;
     if (!p) return;
-    p.host = self.serverField.text ?: @"";
-    p.port = [self.portField.text integerValue];
-    p.username = self.userField.text ?: @"";
-    p.password = self.passField.text ?: @"";
+    // The manual fields do not exist while the standby section is collapsed —
+    // never overwrite the saved profile with empty strings in that state.
+    if (self.serverField) p.host = self.serverField.text ?: @"";
+    if (self.portField) p.port = [self.portField.text integerValue];
+    if (self.userField) p.username = self.userField.text ?: @"";
+    if (self.passField) p.password = self.passField.text ?: @"";
 }
 
 - (void)updateSaveButton {
@@ -584,6 +588,18 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
             }
             break;
         }
+        case KHSectionManualToggle: {
+            cell.textLabel.text = @"手动代理（备用）";
+            KHProxyProfile *manual = settings.activeProfile;
+            cell.detailTextLabel.text = self.manualExpanded
+                ? @"点按收起"
+                : ([manual isValid]
+                       ? [NSString stringWithFormat:@"%@ · %@", manual.typeName, [manual displayAddress]]
+                       : @"直连手填 SOCKS5/HTTP");
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            break;
+        }
         case KHSectionType: {
             NSArray *names = @[@"SOCKS5", @"HTTP", @"HTTPS"];
             cell.textLabel.text = names[indexPath.row];
@@ -692,23 +708,32 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch ((KHSection)section) {
-        case KHSectionMaster:      return 1;
-        case KHSectionCore:        return 4;
-        case KHSectionType:        return 3;
-        case KHSectionConnection:  return 2;
-        case KHSectionAuth:        return 2;
-        case KHSectionStored:      return (NSInteger)[KHSettings shared].profiles.count + 2;
-        case KHSectionAdvanced:    return 3;
-        case KHSectionDiagnostics: return 3;
-        case KHSectionCount:       return 0;
+        case KHSectionMaster:       return 1;
+        case KHSectionCore:         return 4;
+        case KHSectionManualToggle: return [KHSettings shared].coreEnabled ? 0 : 1;
+        case KHSectionType:         return [self manualVisible] ? 3 : 0;
+        case KHSectionConnection:   return [self manualVisible] ? 2 : 0;
+        case KHSectionAuth:         return [self manualVisible] ? 2 : 0;
+        case KHSectionStored:       return [self manualVisible]
+                                        ? (NSInteger)[KHSettings shared].profiles.count + 2 : 0;
+        case KHSectionAdvanced:     return 3;
+        case KHSectionDiagnostics:  return 3;
+        case KHSectionCount:        return 0;
     }
     return 0;
+}
+
+/** Manual proxy groups show only when the user expanded the standby row and
+ *  the built-in core is off (core mode replaces them entirely). */
+- (BOOL)manualVisible {
+    return self.manualExpanded && ![KHSettings shared].coreEnabled;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView
          cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     // The table is tiny (< 20 rows); fresh cells avoid any reuse-state bugs.
     BOOL needsSubtitle = (indexPath.section == KHSectionCore ||
+                          indexPath.section == KHSectionManualToggle ||
                           indexPath.section == KHSectionAdvanced ||
                           indexPath.section == KHSectionDiagnostics);
     UITableViewCell *cell = [[UITableViewCell alloc]
@@ -720,6 +745,10 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if ((section == KHSectionType || section == KHSectionConnection ||
+         section == KHSectionAuth || section == KHSectionStored) && ![self manualVisible]) {
+        return nil;
+    }
     switch ((KHSection)section) {
         case KHSectionCore:        return @"内置核心";
         case KHSectionType:        return @"代理类型";
@@ -753,6 +782,12 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     [self syncFieldsToProfile];
     KHSettings *settings = [KHSettings shared];
+
+    if ((KHSection)indexPath.section == KHSectionManualToggle) {
+        self.manualExpanded = !self.manualExpanded;
+        [self.tableView reloadData];
+        return;
+    }
 
     if ((KHSection)indexPath.section == KHSectionCore) {
         if (indexPath.row == 1) {
