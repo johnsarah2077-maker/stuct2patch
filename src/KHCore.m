@@ -16,6 +16,7 @@ NSString * const KHCoreSelectorName = @"proxy";
 @interface KHCoreNode ()
 @property (nonatomic, copy, readwrite) NSString *name;
 @property (nonatomic, copy, readwrite) NSString *type;
+@property (nonatomic, readwrite) BOOL info;
 @end
 
 @implementation KHCoreNode
@@ -107,6 +108,7 @@ NSString * const KHCoreSelectorName = @"proxy";
         KHCoreNode *node = [[KHCoreNode alloc] init];
         node.name = [dict[@"name"] isKindOfClass:[NSString class]] ? dict[@"name"] : @"";
         node.type = [dict[@"type"] isKindOfClass:[NSString class]] ? dict[@"type"] : @"";
+        node.info = [dict[@"info"] isKindOfClass:[NSNumber class]] && [dict[@"info"] boolValue];
         if (node.name.length) [list addObject:node];
     }
     self.nodes = [list copy];
@@ -115,7 +117,10 @@ NSString * const KHCoreSelectorName = @"proxy";
 - (NSString *)selectedNode {
     KHSettings *s = [KHSettings shared];
     if (s.coreSelected.length) return s.coreSelected;
-    return self.nodes.firstObject.name;
+    for (KHCoreNode *node in self.nodes) {
+        if (!node.info) return node.name;
+    }
+    return nil;
 }
 
 - (NSError *)errorWithMessage:(NSString *)message {
@@ -190,6 +195,7 @@ static NSString *KHURLEncode(NSString *value) {
             return;
         }
         self.running = YES;
+        [self dumpCoreLogTail];
         KHLogWrite(KHLogLevelInfo, @"core",
                     @"sing-box %@ 已启动 | socks=%@:%ld clash=%@:%ld nodes=%lu selected=%@",
                     KeyholecoreVersion(), KHCoreLoopbackHost, (long)self.socksPort,
@@ -203,6 +209,33 @@ static NSString *KHURLEncode(NSString *value) {
 #else
     [self reportError:[self errorWithMessage:@"此构建未包含内置核心（KH_WITH_CORE）"] to:completion];
 #endif
+}
+
+/** sing-box writes its own log to <workdir>/sing-box.log. Copy the tail into
+ *  Keyhole's ring log so "查看运行日志" / copy shows core-side errors too. */
+- (void)dumpCoreLogTail {
+    NSString *base = NSTemporaryDirectory() ?: @"/tmp";
+    NSString *path = [[base stringByAppendingPathComponent:@"keyhole-core"]
+                      stringByAppendingPathComponent:@"sing-box.log"];
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!handle) return;
+    @try {
+        unsigned long long size = [handle seekToEndOfFile];
+        unsigned long long tail = 8192;
+        [handle seekToFileOffset:size > tail ? size - tail : 0];
+        NSData *data = [handle readDataToEndOfFile];
+        [handle closeFile];
+        NSString *text = data.length
+            ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+        if (!text.length) return;
+        for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+            NSString *trimmed = [line stringByTrimmingCharactersInSet:
+                                 [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (trimmed.length) KHLogWrite(KHLogLevelInfo, @"sbox", @"%@", trimmed);
+        }
+    } @catch (NSException *exception) {
+        // ignore: logging must never break the core
+    }
 }
 
 - (void)stop {
@@ -315,10 +348,9 @@ static NSString *KHURLEncode(NSString *value) {
         NSArray *list = (NSArray *)parsed;
         NSMutableArray<NSString *> *names = [NSMutableArray array];
         for (id item in list) {
-            if ([item isKindOfClass:[NSDictionary class]] &&
-                [item[@"name"] isKindOfClass:[NSString class]]) {
-                [names addObject:item[@"name"]];
-            }
+            if (![item isKindOfClass:[NSDictionary class]]) continue;
+            if ([item[@"info"] isKindOfClass:[NSNumber class]] && [item[@"info"] boolValue]) continue;
+            if ([item[@"name"] isKindOfClass:[NSString class]]) [names addObject:item[@"name"]];
         }
         NSUInteger count = names.count;
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -486,7 +518,10 @@ static NSString *KHURLEncode(NSString *value) {
 
 - (void)measureAllDelaysWithCompletion:
     (void (^ _Nullable)(NSDictionary<NSString *, NSNumber *> *results))completion {
-    NSArray<KHCoreNode *> *nodes = self.nodes;
+    NSMutableArray<KHCoreNode *> *nodes = [NSMutableArray array];
+    for (KHCoreNode *node in self.nodes) {
+        if (!node.info) [nodes addObject:node];
+    }
     NSMutableDictionary *results = [NSMutableDictionary dictionary];
     if (nodes.count == 0) {
         if (completion) completion(@{});

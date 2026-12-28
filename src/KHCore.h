@@ -13,6 +13,9 @@ FOUNDATION_EXPORT NSString * const KHCoreSelectorName;      // "proxy"
 @interface KHCoreNode : NSObject
 @property (nonatomic, copy, readonly) NSString *name;
 @property (nonatomic, copy, readonly) NSString *type;
+/** YES for subscription info banners (剩余流量 / 套餐到期 ...): shown in the
+ *  list, but not a proxy — never selectable, never an outbound. */
+@property (nonatomic, readonly) BOOL info;
 @end
 
 /**

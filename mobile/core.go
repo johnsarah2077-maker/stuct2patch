@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 
 	box "github.com/sagernet/sing-box"
@@ -40,6 +41,14 @@ func Setup(workingPath string, tempPath string) error {
 	workDir = workingPath
 	tempDir = tempPath
 	return nil
+}
+
+// coreLogPath is where sing-box writes its own log file (empty until Setup).
+func coreLogPath() string {
+	if workDir == "" {
+		return ""
+	}
+	return filepath.Join(workDir, "sing-box.log")
 }
 
 // Version returns the embedded sing-box version.

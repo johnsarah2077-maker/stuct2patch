@@ -12,6 +12,7 @@ import (
 type Node struct {
 	Name     string         `json:"name"`
 	Type     string         `json:"type"`
+	Info     bool           `json:"info,omitempty"`   // traffic/expiry banner, not a proxy
 	Outbound map[string]any `json:"outbound"`
 }
 
@@ -40,7 +41,7 @@ func BuildConfig(nodesJSON string, selected string, socksPort int32, clashPort i
 	outbounds := make([]any, 0, len(nodes)+2)
 	for i := range nodes {
 		n := &nodes[i]
-		if n.Outbound == nil {
+		if n.Info || n.Outbound == nil {
 			continue
 		}
 		if n.Name == "" {
@@ -80,8 +81,12 @@ func BuildConfig(nodesJSON string, selected string, socksPort int32, clashPort i
 	allOutbounds = append(allOutbounds, outbounds...)
 	allOutbounds = append(allOutbounds, map[string]any{"type": "direct", "tag": "direct"})
 
+	logOptions := map[string]any{"level": "info", "timestamp": true}
+	if p := coreLogPath(); p != "" {
+		logOptions["output"] = p
+	}
 	config := map[string]any{
-		"log": map[string]any{"level": "warn", "timestamp": true},
+		"log": logOptions,
 		"inbounds": []any{
 			map[string]any{
 				"type":        "mixed",

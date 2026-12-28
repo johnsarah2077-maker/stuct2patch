@@ -205,18 +205,23 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
  *  first, nodes without a result (or unreachable) last, ties keep the
  *  original order. */
 - (NSArray<KHCoreNode *> *)displayNodes {
-    NSArray<KHCoreNode *> *nodes = self.nodes;
-    if (self.sortMode != 1 || nodes.count <= 1) return nodes;
-    NSMutableArray<KHCoreNode *> *sorted = [nodes mutableCopy];
-    [sorted sortUsingComparator:^NSComparisonResult(KHCoreNode *a, KHCoreNode *b) {
-        NSNumber *da = self.delays[a.name];
-        NSNumber *db = self.delays[b.name];
-        NSInteger va = (da && da.integerValue >= 0) ? da.integerValue : NSIntegerMax;
-        NSInteger vb = (db && db.integerValue >= 0) ? db.integerValue : NSIntegerMax;
-        if (va == vb) return NSOrderedSame;
-        return va < vb ? NSOrderedAscending : NSOrderedDescending;
-    }];
-    return sorted;
+    NSMutableArray<KHCoreNode *> *infos = [NSMutableArray array];
+    NSMutableArray<KHCoreNode *> *reals = [NSMutableArray array];
+    for (KHCoreNode *node in self.nodes) {
+        [node.info ? infos : reals addObject:node];
+    }
+    if (self.sortMode == 1 && reals.count > 1) {
+        [reals sortUsingComparator:^NSComparisonResult(KHCoreNode *a, KHCoreNode *b) {
+            NSNumber *da = self.delays[a.name];
+            NSNumber *db = self.delays[b.name];
+            NSInteger va = (da && da.integerValue >= 0) ? da.integerValue : NSIntegerMax;
+            NSInteger vb = (db && db.integerValue >= 0) ? db.integerValue : NSIntegerMax;
+            if (va == vb) return NSOrderedSame;
+            return va < vb ? NSOrderedAscending : NSOrderedDescending;
+        }];
+    }
+    [infos addObjectsFromArray:reals];   // info banners stay on top
+    return infos;
 }
 
 - (void)sortChanged:(UISegmentedControl *)control {
@@ -251,6 +256,16 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
         return cell;
     }
     KHCoreNode *node = rows[(NSUInteger)indexPath.row];
+    if (node.info) {
+        cell.textLabel.text = node.name;
+        cell.textLabel.font = [UIFont systemFontOfSize:14.0];
+        cell.textLabel.textColor = [UIColor secondaryLabelColor];
+        cell.textLabel.numberOfLines = 2;
+        cell.detailTextLabel.text = @"订阅信息";
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.accessoryType = UITableViewCellAccessoryNone;
+        return cell;
+    }
     BOOL selected = [node.name isEqualToString:core.selectedNode];
     cell.textLabel.text = node.name;   // selection is shown by the trailing checkmark + bold
     cell.textLabel.font = selected ? [UIFont boldSystemFontOfSize:16.0]
@@ -280,6 +295,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
     NSArray<KHCoreNode *> *rows = [self displayNodes];
     if (indexPath.row >= (NSInteger)rows.count) return;
     KHCoreNode *node = rows[(NSUInteger)indexPath.row];
+    if (node.info) return;   // subscription info banner, not a proxy
     [[KHCore shared] selectNode:node.name completion:^(NSError * _Nullable error) {
         if (error) {
             UIAlertController *alert =

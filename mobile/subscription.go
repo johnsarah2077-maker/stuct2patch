@@ -40,17 +40,19 @@ func ParseSubscription(content string) (string, error) {
 		nodes = parseURIList(body)
 	}
 	// Subscription providers add info pseudo-nodes such as "剩余流量：95 GB",
-	// "距离下次重置剩余：3 天", "套餐到期：2027-01-01". They parse as normal
-	// vless entries but are not selectable proxies — drop them.
-	filtered := make([]Node, 0, len(nodes))
-	for _, n := range nodes {
-		if isInfoNode(n.Name) {
-			continue
+	// "距离下次重置剩余：3 天", "套餐到期：2027-01-01". They parse as vless
+	// entries but are not proxies: keep them for display (shown as banners in
+	// the node list) and flag them so the config builder skips them.
+	usable := 0
+	for i := range nodes {
+		if isInfoNode(nodes[i].Name) {
+			nodes[i].Info = true
+			nodes[i].Outbound = nil
+		} else {
+			usable++
 		}
-		filtered = append(filtered, n)
 	}
-	nodes = filtered
-	if len(nodes) == 0 {
+	if usable == 0 {
 		return "", errors.New("no supported nodes found")
 	}
 	nodes = ensureUniqueNames(nodes)
