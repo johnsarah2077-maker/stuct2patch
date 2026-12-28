@@ -92,9 +92,11 @@ $(OUTPUT): $(SOURCES) $(BUILDINFO)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SOURCES) -o $(OUTPUT)
 	@if command -v ldid >/dev/null 2>&1; then \
-		ldid -S "$(OUTPUT)" && echo "==> ad-hoc signed"; \
+		ldid -S "$(OUTPUT)" && echo "==> ad-hoc signed (ldid)"; \
+	elif command -v codesign >/dev/null 2>&1; then \
+		codesign --force --sign - "$(OUTPUT)" && echo "==> ad-hoc signed (codesign)"; \
 	else \
-		echo "==> ldid not found; the injector will re-sign on import"; \
+		echo "==> WARNING: no signer (ldid/codesign) found - iOS dlopen rejects unsigned dylibs"; \
 	fi
 
 package: all
@@ -114,6 +116,10 @@ verify:
 	@test -f "$(OUTPUT)" || { echo "ERROR: $(OUTPUT) missing - run 'make package' first"; exit 1; }
 	@file "$(OUTPUT)"
 	@ls -lh "$(OUTPUT)"
+	@echo "==> code signature:"
+	@(ldid -h "$(OUTPUT)" 2>/dev/null | head -5) || true
+	@(codesign -dv "$(OUTPUT)" 2>&1 | head -5) || true
+	@(codesign --verify --verbose=2 "$(OUTPUT)" 2>&1 | head -3) || true
 	@xcrun --sdk iphoneos otool -L "$(OUTPUT)" || true
 	@echo "==> embedded version string:"
 	@strings "$(OUTPUT)" | grep -m1 'Keyhole/' || echo "WARNING: version string not found"
