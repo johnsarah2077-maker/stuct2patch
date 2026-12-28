@@ -92,7 +92,11 @@ func BuildConfig(nodesJSON string, selected string, socksPort int32, clashPort i
 		// them sing-box 1.13 fails dialing any domain-named node immediately.
 		"dns": map[string]any{
 			"servers": []any{
-				map[string]any{"type": "local", "tag": "dns-local"},
+				// "local" is not usable inside an iOS app sandbox: sing-box's
+				// local transport falls back to Go's pure resolver, which
+				// reads /etc/resolv.conf ([::1]:53) and gets connection
+				// refused. Use a plain UDP resolver instead.
+				map[string]any{"type": "udp", "server": "223.5.5.5", "tag": "dns-udp"},
 			},
 		},
 		"inbounds": []any{
@@ -107,7 +111,7 @@ func BuildConfig(nodesJSON string, selected string, socksPort int32, clashPort i
 		"route": map[string]any{
 			"final":                   "proxy",
 			"auto_detect_interface":   false,
-			"default_domain_resolver": map[string]any{"server": "dns-local"},
+			"default_domain_resolver": map[string]any{"server": "dns-udp"},
 			"rules": []any{
 				map[string]any{"ip_is_private": true, "outbound": "direct"},
 			},
