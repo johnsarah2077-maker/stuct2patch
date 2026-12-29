@@ -924,7 +924,7 @@ static void KHSaveNodeDelays(NSDictionary<NSString *, NSNumber *> *delays) {
 - (void)masterChanged:(UISwitch *)control {
     KHSettings *settings = [KHSettings shared];
     settings.enabled = control.on;
-    [settings publish];
+    [settings save];      // persist + publish the runtime snapshot at once
 }
 
 - (void)socketChanged:(UISwitch *)control {
