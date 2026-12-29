@@ -2,6 +2,7 @@
 #import "KHSocketHook.h"
 #import "KHGestureTrigger.h"
 #import "KHAVRelay.h"
+#import "KHWebProbe.h"
 #import "KHCrashGuard.h"
 #import "KHMediaServer.h"
 #import "KHSettings.h"
@@ -68,6 +69,10 @@ static void KHInitialize(void) {
             // loads do not honour the session proxy dictionary, so video is
             // the one thing a proxy dictionary alone can never fix.
             KHAVRelayInstall();
+            // Observation only: is video loaded in a WKWebView (WebKit network
+            // process) rather than in this process' AVFoundation? Logs and
+            // nothing else.
+            KHWebProbeInstall();
 
             KHRuntimeConfig *cfg = [KHRuntimeConfig current];
             KHLogWrite(KHLogLevelInfo, @"init",
