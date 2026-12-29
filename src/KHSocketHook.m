@@ -6,6 +6,7 @@
 
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <sys/uio.h>
 #include <sys/time.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -23,6 +24,19 @@
 static int (*kh_orig_connect)(int, const struct sockaddr *, socklen_t);
 static int (*kh_orig_getaddrinfo)(const char *, const char *,
                                    const struct addrinfo *, struct addrinfo **);
+/* connectx() — same layout as <sys/socket.h>, defined here so the hook does
+ * not depend on the SDK exposing the prototype. */
+typedef struct kh_connectx_endpoints {
+    unsigned int sae_srcif;
+    const struct sockaddr *sae_srcaddr;
+    socklen_t sae_srcaddrlen;
+    const struct sockaddr *sae_dstaddr;
+    socklen_t sae_dstaddrlen;
+} kh_connectx_endpoints_t;
+static int (*kh_orig_connectx)(int, const kh_connectx_endpoints_t *,
+                                uint32_t, unsigned int,
+                                const struct iovec *, unsigned int,
+                                size_t *, uint32_t *);
 static __thread int kh_bypass = 0;
 
 static const double kHandshakeTimeout = 4.0;
@@ -662,6 +676,33 @@ static int kh_connect(int fd, const struct sockaddr *addr, socklen_t length) {
     return 0; // caller believes it is connected to the original destination
 }
 
+#pragma mark - connectx() observation
+
+/** Network.framework (nw_connection) opens TCP with connectx() instead of
+ *  connect(), so the connect() hook above never sees that traffic. Log every
+ *  call (destination, socket type, flags) and pass it straight through: this
+ *  build only answers "does anything in this app use connectx at all".
+ *  Once that is known, the same proxy handshake as connect() can be applied. */
+static int kh_connectx(int fd, const kh_connectx_endpoints_t *endpoints,
+                        uint32_t associd, unsigned int flags,
+                        const struct iovec *iov, unsigned int iovcnt,
+                        size_t *len, uint32_t *connid) {
+    if (!kh_orig_connectx) { errno = ENOSYS; return -1; }
+
+    if (endpoints && endpoints->sae_dstaddr) {
+        const struct sockaddr *dst = endpoints->sae_dstaddr;
+        if (dst->sa_family == AF_INET || dst->sa_family == AF_INET6) {
+            NSString *target = [NSString stringWithFormat:@"%@:%d",
+                                kh_ip_string(dst) ?: @"?", kh_port(dst)];
+            KHLogThrottled([NSString stringWithFormat:@"connectx-%@", target], 5.0,
+                            KHLogLevelInfo, @"net",
+                            @"connectx → %@ (fd=%d iov=%u flags=0x%x associd=%u)",
+                            target, fd, iovcnt, flags, associd);
+        }
+    }
+    return kh_orig_connectx(fd, endpoints, associd, flags, iov, iovcnt, len, connid);
+}
+
 #pragma mark - Latency probe (full proxy handshake, not just TCP connect)
 
 void KHMeasureProxyLatency(KHProxyProfile *profile,
@@ -771,6 +812,7 @@ void KHMeasureProxyLatency(KHProxyProfile *profile,
         struct rebinding rebindings[] = {
             { "connect",     (void *)kh_connect,     (void **)&kh_orig_connect },
             { "getaddrinfo", (void *)kh_getaddrinfo, (void **)&kh_orig_getaddrinfo },
+            { "connectx",    (void *)kh_connectx,    (void **)&kh_orig_connectx },
         };
         kh_rebind_symbols(rebindings, sizeof(rebindings) / sizeof(rebindings[0]));
 
@@ -786,10 +828,18 @@ void KHMeasureProxyLatency(KHProxyProfile *profile,
                                             const struct addrinfo *, struct addrinfo **))
                 dlsym(RTLD_DEFAULT, "getaddrinfo");
         }
+        if (!kh_orig_connectx) {
+            kh_orig_connectx = (int (*)(int, const kh_connectx_endpoints_t *,
+                                         uint32_t, unsigned int,
+                                         const struct iovec *, unsigned int,
+                                         size_t *, uint32_t *))
+                dlsym(RTLD_DEFAULT, "connectx");
+        }
         KHLogWrite(KHLogLevelInfo, @"hook",
-                    @"socket hook installed (connect=%@ getaddrinfo=%@) | TCP 代理需开启「低级重定向」；QUIC 阻断随总开关独立生效",
+                    @"socket hook installed (connect=%@ getaddrinfo=%@ connectx=%@) | TCP 代理需开启「低级重定向」；QUIC 阻断随总开关独立生效",
                     kh_orig_connect ? @"OK" : @"MISSING",
-                    kh_orig_getaddrinfo ? @"OK" : @"MISSING");
+                    kh_orig_getaddrinfo ? @"OK" : @"MISSING",
+                    kh_orig_connectx ? @"OK" : @"MISSING");
     });
 }
 
