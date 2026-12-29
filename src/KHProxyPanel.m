@@ -145,6 +145,37 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 @property (nonatomic, assign) BOOL measuring;
 @end
 
+static NSString *KHNodeDelaysDefaultsKey(void) {
+    NSString *bid = [NSBundle mainBundle].bundleIdentifier ?: @"Keyhole";
+    return [NSString stringWithFormat:@"KH.%@.nodeDelays", bid];
+}
+
+/** Load the last "测速" results so the list shows latencies right after opening
+ *  instead of "—" until the user measures again. */
+static NSMutableDictionary<NSString *, NSNumber *> *KHLoadNodeDelays(void) {
+    NSMutableDictionary<NSString *, NSNumber *> *dict = [NSMutableDictionary dictionary];
+    NSDictionary *saved = [[NSUserDefaults standardUserDefaults]
+                           dictionaryForKey:KHNodeDelaysDefaultsKey()];
+    if ([saved isKindOfClass:[NSDictionary class]]) {
+        for (id key in saved) {
+            id value = saved[key];
+            if ([key isKindOfClass:[NSString class]] && [value isKindOfClass:[NSNumber class]]) {
+                dict[key] = value;
+            }
+        }
+    }
+    return dict;
+}
+
+static void KHSaveNodeDelays(NSDictionary<NSString *, NSNumber *> *delays) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (delays.count) {
+        [defaults setObject:[delays copy] forKey:KHNodeDelaysDefaultsKey()];
+    } else {
+        [defaults removeObjectForKey:KHNodeDelaysDefaultsKey()];
+    }
+}
+
 @implementation KHNodeListViewController
 
 - (void)loadView {
@@ -159,7 +190,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"节点";
-    self.delays = [NSMutableDictionary dictionary];
+    self.delays = KHLoadNodeDelays();
     self.navigationItem.rightBarButtonItem =
         [[UIBarButtonItem alloc] initWithTitle:@"测速"
                                          style:UIBarButtonItemStylePlain
@@ -326,6 +357,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
         self.measuring = NO;
         [self.delays removeAllObjects];
         [self.delays addEntriesFromDictionary:results ?: @{}];
+        KHSaveNodeDelays(self.delays);
         [self.tableView reloadData];
     }];
 }
