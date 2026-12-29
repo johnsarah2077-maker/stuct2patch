@@ -1092,11 +1092,15 @@ static int kh_connect(int fd, const struct sockaddr *addr, socklen_t length) {
         ? [NSString stringWithFormat:@"%@:%d", hostname, destinationPort]
         : [NSString stringWithFormat:@"%@:%d", kh_ip_string(addr) ?: @"?", destinationPort];
 
-    // Fast path: hand the connection to the in-process relay. connect() then
-    // only reaches 127.0.0.1 and returns immediately; the SOCKS handshake (one
-    // round trip through the node) happens on a background thread. The old
-    // blocking path below stays as a fallback if the relay cannot be used.
-    if (kh_relay_begin(fd, hostname, addr, length, destinationPort)) {
+    // Async relay is OFF again for now. It made connect() return before the
+    // SOCKS handshake was done, so the caller's own "no data after connect"
+    // timer (measured from connect() returning) ate the handshake time plus
+    // one TLS round trip (~600 ms) and dropped the socket. The synchronous
+    // path below does the handshake inside connect(), like a VPN's blocking
+    // connect(). Flip this to YES to re-test the relay.
+    static const BOOL kAsyncRelayEnabled = NO;
+    if (kAsyncRelayEnabled &&
+        kh_relay_begin(fd, hostname, addr, length, destinationPort)) {
         return 0;
     }
 
