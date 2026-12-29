@@ -803,18 +803,99 @@ typedef struct kh_conn_stat {
     int inUse;
     double start;
     char host[200];
+    int logged2;      /* "at 2 s" sample already printed */
+    int logged6;      /* "at 6 s" sample already printed */
 } kh_conn_stat;
 static kh_conn_stat g_connStats[1024];
 static pthread_mutex_t g_connStatsLock = PTHREAD_MUTEX_INITIALIZER;
+
+static unsigned long long kh_conn_rx_bytes(int fd, unsigned int *outState) {
+    unsigned long long rx = 0;
+#ifdef TCP_CONNECTION_INFO
+    struct tcp_connection_info info;
+    socklen_t ilen = sizeof(info);
+    memset(&info, 0, sizeof(info));
+    if (getsockopt(fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &ilen) == 0) {
+        rx = info.tcpi_rxbytes;
+        if (outState) *outState = info.tcpi_state;
+    }
+#else
+    if (outState) *outState = 0;
+#endif
+    return rx;
+}
+
+/* close() is often reached via close$NOCANCEL or abandoned fds, so "at close"
+ * never fired on YouTube. Sample instead: 2 s and 6 s after a proxied connect
+ * succeeds, read the kernel's byte counter for that fd. A stream that works
+ * shows kilobytes within 2 s; a connection that dies or stalls shows ~0. */
+static void kh_connstats_tick(void) {
+    double now = KHMonotonicSeconds();
+    for (int fd = 0; fd < 1024; fd++) {
+        int inUse = 0, logged2 = 0, logged6 = 0;
+        double start = 0;
+        char host[200] = {0};
+        pthread_mutex_lock(&g_connStatsLock);
+        if (g_connStats[fd].inUse) {
+            inUse = 1;
+            start = g_connStats[fd].start;
+            logged2 = g_connStats[fd].logged2;
+            logged6 = g_connStats[fd].logged6;
+            memcpy(host, g_connStats[fd].host, sizeof(host));
+        }
+        pthread_mutex_unlock(&g_connStatsLock);
+        if (!inUse) continue;
+        double elapsed = now - start;
+        if (elapsed > 12.0) {
+            pthread_mutex_lock(&g_connStatsLock);
+            g_connStats[fd].inUse = 0;
+            pthread_mutex_unlock(&g_connStatsLock);
+            continue;
+        }
+        if (logged6) continue;
+        BOOL sample2 = (elapsed >= 2.0 && !logged2);
+        BOOL sample6 = (elapsed >= 6.0 && !logged6);
+        if (!sample2 && !sample6) continue;
+        unsigned int state = 0;
+        unsigned long long rx = kh_conn_rx_bytes(fd, &state);
+        double kbps = elapsed > 0.1 ? ((double)rx / 1024.0) / elapsed : 0.0;
+        KHLogThrottled([NSString stringWithFormat:@"connsample-%@-%d", host, sample2 ? 2 : 6], 3.0,
+                        KHLogLevelInfo, @"net",
+                        @"连接采样 %@ 存活 %.1fs 收 %lluKB (%.0f KB/s) state=%u",
+                        [NSString stringWithUTF8String:host], elapsed, rx / 1024, kbps, state);
+        pthread_mutex_lock(&g_connStatsLock);
+        if (sample2) g_connStats[fd].logged2 = 1;
+        if (sample6) g_connStats[fd].logged6 = 1;
+        pthread_mutex_unlock(&g_connStatsLock);
+    }
+}
+
+static void kh_connstats_timer_start(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dispatch_queue_t q = dispatch_queue_create("com.sociart.keyhole.connstats",
+                                                   DISPATCH_QUEUE_SERIAL);
+        dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
+                                   NSEC_PER_SEC, NSEC_PER_SEC / 2);
+        dispatch_source_set_event_handler(timer, ^{
+            @autoreleasepool { kh_connstats_tick(); }
+        });
+        dispatch_resume(timer);
+    });
+}
 
 static void kh_track_connection(int fd, NSString *target) {
     if (fd < 0 || fd >= 1024) return;
     pthread_mutex_lock(&g_connStatsLock);
     g_connStats[fd].inUse = 1;
     g_connStats[fd].start = KHMonotonicSeconds();
+    g_connStats[fd].logged2 = 0;
+    g_connStats[fd].logged6 = 0;
     snprintf(g_connStats[fd].host, sizeof(g_connStats[fd].host), "%s",
              (target ?: @"?").UTF8String ?: "?");
     pthread_mutex_unlock(&g_connStatsLock);
+    kh_connstats_timer_start();
 }
 
 static int (*kh_orig_close)(int);
