@@ -1314,10 +1314,12 @@ static int kh_close(int fd) {
             }
 #endif
             double kbps = elapsed > 0.05 ? ((double)rx / 1024.0) / elapsed : 0.0;
-            KHLogThrottled([NSString stringWithFormat:@"connend-%@", snapshot.host], 3.0,
+            // snapshot.host is a C string: %@ with char* is UB (it crashed here).
+            NSString *hostString = [NSString stringWithUTF8String:snapshot.host] ?: @"?";
+            KHLogThrottled([NSString stringWithFormat:@"connend-%@", hostString], 3.0,
                             KHLogLevelInfo, @"net",
                             @"连接结束 %@ 存活 %.1fs 收 %lluKB 发 %lluKB 重传 %lluKB (%.0f KB/s)",
-                            [NSString stringWithUTF8String:snapshot.host],
+                            hostString,
                             elapsed, rx / 1024, tx / 1024, retrans / 1024, kbps);
         }
     }
