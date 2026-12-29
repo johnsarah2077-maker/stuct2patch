@@ -877,10 +877,13 @@ static void kh_connstats_tick(void) {
         unsigned int state = 0;
         unsigned long long rx = kh_conn_rx_bytes(fd, &state);
         double kbps = elapsed > 0.1 ? ((double)rx / 1024.0) / elapsed : 0.0;
-        KHLogThrottled([NSString stringWithFormat:@"connsample-%@-%d", host, sample2 ? 2 : 6], 3.0,
+        // NOTE: host is a C string; %@ with a char* would send ObjC messages to
+        // the raw bytes (UB — it crashed the app on the next table layout).
+        NSString *hostString = [NSString stringWithUTF8String:host] ?: @"?";
+        KHLogThrottled([NSString stringWithFormat:@"connsample-%@-%d", hostString, sample2 ? 2 : 6], 3.0,
                         KHLogLevelInfo, @"net",
                         @"连接采样 %@ 存活 %.1fs 收 %lluKB (%.0f KB/s) state=%u",
-                        [NSString stringWithUTF8String:host], elapsed, rx / 1024, kbps, state);
+                        hostString, elapsed, rx / 1024, kbps, state);
         pthread_mutex_lock(&g_connStatsLock);
         if (sample2) g_connStats[fd].logged2 = 1;
         if (sample6) g_connStats[fd].logged6 = 1;
