@@ -49,6 +49,18 @@ void KHSocketHookSetBypass(BOOL bypass) {
 
 #pragma mark - sockaddr helpers
 
+/** Basename of the image a return address lives in (e.g. "YouTube",
+ *  "libnetwork.dylib", "CFNetwork"). Used to tell which network stack in the
+ *  process called connect() with an IP we could not map back to a hostname. */
+static NSString *kh_caller_image(void *address) {
+    Dl_info info;
+    if (!address || !dladdr(address, &info) || !info.dli_fname) return @"?";
+    const char *base = strrchr(info.dli_fname, '/');
+    const char *name = base ? base + 1 : info.dli_fname;
+    NSString *s = [NSString stringWithUTF8String:name];
+    return s.length ? s : @"?";
+}
+
 static int kh_port(const struct sockaddr *addr) {
     if (!addr) return 0;
     if (addr->sa_family == AF_INET)  return ntohs(((const struct sockaddr_in *)addr)->sin_port);
@@ -157,6 +169,16 @@ static int kh_getaddrinfo(const char *hostname, const char *service,
         for (NSArray<NSString *> *pair in pairs) g_dnsMap[pair[0]] = pair[1];
         pthread_mutex_unlock(&g_dnsLock);
         KHLogTrace(@"DNS %@ -> %lu address(es)", name, (unsigned long)pairs.count);
+        NSString *lower = name.lowercaseString;
+        if ([lower containsString:@"googlevideo"] || [lower containsString:@"google"] ||
+            [lower containsString:@"ytimg"] || [lower containsString:@"youtube"] ||
+            [lower containsString:@"ggpht"]) {
+            KHLogThrottled([NSString stringWithFormat:@"dns-%@", lower], 5.0,
+                            KHLogLevelInfo, @"net",
+                            @"getaddrinfo %@ → %lu 个地址（首个 %@）",
+                            name, (unsigned long)pairs.count,
+                            pairs.firstObject ? pairs.firstObject[0] : @"-");
+        }
     }
     return rc;
 }
@@ -666,11 +688,16 @@ static int kh_connect(int fd, const struct sockaddr *addr, socklen_t length) {
         return -1;
     }
 
+    // An IP with no hostname means the caller resolved DNS somewhere we did
+    // not observe. The image that called connect() tells us which resolver to
+    // look at next (and its IPs can be compared against DNS-poisoning pools).
+    NSString *callerNote = hostname.length ? @"" :
+        [NSString stringWithFormat:@", 调用方=%@", kh_caller_image(__builtin_return_address(0))];
     KHLogRecordConnection(target, YES, YES, elapsedMs, nil);
     KHLogThrottled([NSString stringWithFormat:@"ok-%@", hostname.length ? hostname : target], 5.0,
                     KHLogLevelInfo, @"net",
-                    @"已代理 %@ 经 %@:%ld (%@, %.0fms)", target, cfg.host, (long)cfg.port,
-                    hostname.length ? @"域名" : @"IP", elapsedMs);
+                    @"已代理 %@ 经 %@:%ld (%@, %.0fms%@)", target, cfg.host, (long)cfg.port,
+                    hostname.length ? @"域名" : @"IP", elapsedMs, callerNote);
     KHLogDebug(@"connect ok fd=%d %@ %.1fms", fd, target, elapsedMs);
     kh_breaker_record(YES);
     return 0; // caller believes it is connected to the original destination
