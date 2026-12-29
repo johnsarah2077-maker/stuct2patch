@@ -712,6 +712,24 @@ static int kh_connect(int fd, const struct sockaddr *addr, socklen_t length) {
         return kh_orig_connect(fd, addr, length);
     }
     const struct sockaddr *proxyAddr = (const struct sockaddr *)&proxy;
+    // An AF_INET6 socket (the app resolved an IPv6 address for the host) cannot
+    // connect to our 127.0.0.1 (AF_INET) proxy: that fails at once with EPERM,
+    // so every IPv6-resolved host paid a wasted round trip first. Hand the
+    // same socket the v4-mapped form (::ffff:127.0.0.1) instead.
+    struct sockaddr_storage proxyMapped;
+    if (addr->sa_family == AF_INET6 && proxyAddr->sa_family == AF_INET) {
+        struct sockaddr_in6 *m6 = (struct sockaddr_in6 *)&proxyMapped;
+        memset(m6, 0, sizeof(*m6));
+        m6->sin6_len = sizeof(struct sockaddr_in6);
+        m6->sin6_family = AF_INET6;
+        m6->sin6_port = ((const struct sockaddr_in *)proxyAddr)->sin_port;
+        uint8_t *b = (uint8_t *)&m6->sin6_addr;
+        b[10] = 0xff;
+        b[11] = 0xff;
+        memcpy(b + 12, &((const struct sockaddr_in *)proxyAddr)->sin_addr.s_addr, 4);
+        proxyAddr = (const struct sockaddr *)m6;
+        proxyLen = sizeof(struct sockaddr_in6);
+    }
     if (kh_sockaddr_equal(addr, proxyAddr)) {
         return kh_orig_connect(fd, addr, length);
     }
@@ -870,18 +888,25 @@ static void kh_connstats_tick(void) {
     }
 }
 
+/* ARC: a dispatch_source_t held only in a local variable is released (and
+ * the timer cancelled) as soon as the block returns, so it must live in a
+ * static. The first build of this sampler never fired for exactly that
+ * reason. */
+static dispatch_source_t gConnStatsTimer = NULL;
+
 static void kh_connstats_timer_start(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         dispatch_queue_t q = dispatch_queue_create("com.sociart.keyhole.connstats",
                                                    DISPATCH_QUEUE_SERIAL);
-        dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
-        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
+        gConnStatsTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+        if (!gConnStatsTimer) return;
+        dispatch_source_set_timer(gConnStatsTimer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
                                    NSEC_PER_SEC, NSEC_PER_SEC / 2);
-        dispatch_source_set_event_handler(timer, ^{
+        dispatch_source_set_event_handler(gConnStatsTimer, ^{
             @autoreleasepool { kh_connstats_tick(); }
         });
-        dispatch_resume(timer);
+        dispatch_resume(gConnStatsTimer);
     });
 }
 
