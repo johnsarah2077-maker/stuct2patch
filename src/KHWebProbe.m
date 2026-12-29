@@ -1,5 +1,8 @@
 #import "KHWebProbe.h"
 #import "KHLog.h"
+#import "KHRuntimeConfig.h"
+
+#include <dlfcn.h>
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -35,6 +38,65 @@ static void KHWebLogURL(id url, NSString *where) {
     } @catch (NSException *exception) {}
 }
 
+#pragma mark - WebKit proxy configuration (iOS 17+)
+
+/* WKWebView's page runs in WebKit's own processes, so our in-process hooks
+ * never see its traffic. iOS 17 adds WKWebsiteDataStore.proxyConfigurations:
+ * the app hands WebKit a list of nw_proxy_config objects and WebKit's network
+ * process uses them. Build one pointing at our local proxy and attach it to
+ * every WKWebView we create. (SFSafariViewController is a separate process
+ * we cannot reach at all.) */
+typedef void *(*KHNWEndpointCreateHost)(const char *hostname, const char *port);
+typedef void *(*KHNWProxyCreateSOCKS5)(void *endpoint);
+typedef void *(*KHNWProxyCreateHTTPConnect)(void *endpoint, void *tlsOptions);
+
+static void KHWebApplyProxyToWebView(id webView) {
+    if (!webView) return;
+    KHRuntimeConfig *cfg = [KHRuntimeConfig current];
+    if (!cfg || !cfg.enabled || !cfg.proxyValid || !cfg.host.length || cfg.port <= 0) return;
+
+    static KHNWEndpointCreateHost pEndpoint = NULL;
+    static KHNWProxyCreateSOCKS5 pSocks5 = NULL;
+    static KHNWProxyCreateHTTPConnect pHttpConnect = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        pEndpoint = (KHNWEndpointCreateHost)dlsym(RTLD_DEFAULT, "nw_endpoint_create_host");
+        pSocks5 = (KHNWProxyCreateSOCKS5)dlsym(RTLD_DEFAULT, "nw_proxy_config_create_socksv5");
+        pHttpConnect = (KHNWProxyCreateHTTPConnect)dlsym(RTLD_DEFAULT,
+                                                          "nw_proxy_config_create_http_connect");
+    });
+    if (!pEndpoint) return;
+
+    NSString *portString = [NSString stringWithFormat:@"%ld", (long)cfg.port];
+    void *endpoint = pEndpoint(cfg.host.UTF8String, portString.UTF8String);
+    if (!endpoint) return;
+    void *proxyConfig = NULL;
+    BOOL wantSocks = (cfg.proxyType == KHProxyTypeSOCKS5);
+    if (wantSocks && pSocks5) {
+        proxyConfig = pSocks5(endpoint);
+    } else if (!wantSocks && pHttpConnect) {
+        proxyConfig = pHttpConnect(endpoint, NULL);
+    }
+    if (!proxyConfig) return;
+
+    NSArray *configs = @[ (__bridge id)proxyConfig ];
+
+    SEL selConfig = NSSelectorFromString(@"configuration");
+    SEL selStore = NSSelectorFromString(@"websiteDataStore");
+    SEL selSetProxy = NSSelectorFromString(@"setProxyConfigurations:");
+    @try {
+        if (![webView respondsToSelector:selConfig]) return;
+        id config = ((id (*)(id, SEL))objc_msgSend)(webView, selConfig);
+        if (!config || ![config respondsToSelector:selStore]) return;
+        id store = ((id (*)(id, SEL))objc_msgSend)(config, selStore);
+        if (!store || ![store respondsToSelector:selSetProxy]) return;
+        ((void (*)(id, SEL, id))objc_msgSend)(store, selSetProxy, configs);
+        KHLogThrottled(@"wkwebview-proxy", 5.0, KHLogLevelInfo, @"video",
+                        @"WKWebView 已下发代理 %@:%@ (%@)",
+                        cfg.host, portString, wantSocks ? @"SOCKS5" : @"HTTP");
+    } @catch (NSException *exception) {}
+}
+
 static id kh_wk_initWithFrame_configuration(id self, SEL _cmd, CGRect frame, id configuration) {
     @try {
         NSString *cls = NSStringFromClass([self class]) ?: @"?";
@@ -42,7 +104,9 @@ static id kh_wk_initWithFrame_configuration(id self, SEL _cmd, CGRect frame, id 
         KHLogThrottled(@"wkweb-init", 3.0, KHLogLevelInfo, @"video",
                        @"WKWebView init class=%@ config=%@", cls, cfg);
     } @catch (NSException *exception) {}
-    return ((id (*)(id, SEL, CGRect, id))kh_wk_orig_initFrameConfig)(self, _cmd, frame, configuration);
+    id webView = ((id (*)(id, SEL, CGRect, id))kh_wk_orig_initFrameConfig)(self, _cmd, frame, configuration);
+    @try { KHWebApplyProxyToWebView(webView); } @catch (NSException *exception) {}
+    return webView;
 }
 
 static void kh_wk_loadRequest(id self, SEL _cmd, id request) {
