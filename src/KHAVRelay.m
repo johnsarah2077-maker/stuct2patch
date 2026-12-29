@@ -98,6 +98,48 @@ static void KHAVLogAssetURL(NSURL *URL, NSString *where) {
 
 @implementation AVURLAsset (KHAVRelayHooks)
 
+/** Recursively rewrite googlevideo URLs inside AVURLAsset's private
+ *  figAssetCreationOptions dictionary (AVFoundation on iOS 27 builds player
+ *  assets through initWithFigCreationOptions:... instead of the public
+ *  initWithURL:options:, which never fires). Returns a modified copy when at
+ *  least one URL was wrapped, nil otherwise. */
+static id KHAVRewriteFigValue(id value, int depth, BOOL *changed) {
+    if (depth > 4 || !value) return nil;
+    if ([value isKindOfClass:[NSURL class]]) {
+        NSURL *wrapped = KHAVMaybeWrap((NSURL *)value, @"figAsset");
+        if (wrapped) { *changed = YES; return wrapped; }
+        return nil;
+    }
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)value;
+        NSMutableDictionary *copy = nil;
+        for (id key in dict) {
+            id v = dict[key];
+            BOOL childChanged = NO;
+            id nv = KHAVRewriteFigValue(v, depth + 1, &childChanged);
+            if (childChanged && nv) {
+                if (!copy) copy = [dict mutableCopy];
+                copy[key] = nv;
+            }
+        }
+        return copy;
+    }
+    if ([value isKindOfClass:[NSArray class]]) {
+        NSArray *array = (NSArray *)value;
+        NSMutableArray *copy = nil;
+        for (NSUInteger i = 0; i < array.count; i++) {
+            BOOL childChanged = NO;
+            id nv = KHAVRewriteFigValue(array[i], depth + 1, &childChanged);
+            if (childChanged && nv) {
+                if (!copy) copy = [array mutableCopy];
+                copy[i] = nv;
+            }
+        }
+        return copy;
+    }
+    return nil;
+}
+
 - (instancetype)khav_initWithURL:(NSURL *)URL
                           options:(NSDictionary<NSString *, id> *)options {
     KHLogRecordVideoRelayHook();
@@ -111,6 +153,41 @@ static void KHAVLogAssetURL(NSURL *URL, NSString *where) {
     // Fall back to the original URL on any failure: a video that bypasses the
     // proxy is a bug, a video asset that fails to initialise is a crash.
     return [self khav_initWithURL:(wrapped ?: URL) options:options];
+}
+
+- (instancetype)khav_initWithURL:(NSURL *)URL
+                           offset:(long long)offset
+                           length:(long long)length
+                          options:(NSDictionary<NSString *, id> *)options {
+    KHLogRecordVideoRelayHook();
+    NSURL *wrapped = nil;
+    @try { wrapped = KHAVMaybeWrap(URL, @"AVURLAsset+offset"); } @catch (NSException *e) {}
+    return [self khav_initWithURL:(wrapped ?: URL) offset:offset length:length options:options];
+}
+
+/** iOS 27: AVPlayer creates its AVURLAsset through this private initializer,
+ *  so the public initWithURL:options: hook never fires. The URL lives inside
+ *  figAssetCreationOptions — rewrite it there. */
+- (instancetype)khav_initWithFigCreationOptions:(id)creationOptions
+                                         options:(id)options
+                         figAssetCreationOptions:(id)figOptions
+                        figAssetCreationFlags:(id)flags {
+    KHLogRecordVideoRelayHook();
+    BOOL changed = NO;
+    id newFigOptions = figOptions;
+    @try {
+        NSString *desc = [figOptions description] ?: @"";
+        if (desc.length > 400) desc = [desc substringToIndex:400];
+        KHLogThrottled(@"figopts", 5.0, KHLogLevelInfo, @"video",
+                        @"initWithFigCreationOptions: %@", desc);
+        newFigOptions = KHAVRewriteFigValue(figOptions, 0, &changed);
+    } @catch (NSException *exception) {
+        KHLogWrite(KHLogLevelWarning, @"video", @"fig 改写异常: %@", exception);
+    }
+    return [self khav_initWithFigCreationOptions:creationOptions
+                                          options:options
+                          figAssetCreationOptions:(changed && newFigOptions ? newFigOptions : figOptions)
+                         figAssetCreationFlags:flags];
 }
 
 + (instancetype)khav_URLAssetWithURL:(NSURL *)URL
@@ -218,6 +295,12 @@ static void KHAVInstallWithRetry(int attempt) {
                          @selector(khav_initWithURL:options:), NO);
             KHAVSwizzle(urlAsset, @selector(URLAssetWithURL:options:),
                          @selector(khav_URLAssetWithURL:options:), YES);
+            KHAVSwizzle(urlAsset,
+                         NSSelectorFromString(@"initWithURL:offset:length:options:"),
+                         @selector(khav_initWithURL:offset:length:options:), NO);
+            KHAVSwizzle(urlAsset,
+                         NSSelectorFromString(@"initWithFigCreationOptions:options:figAssetCreationOptions:figAssetCreationFlags:"),
+                         @selector(khav_initWithFigCreationOptions:options:figAssetCreationOptions:figAssetCreationFlags:), NO);
 
             // Diagnostic: which AVURLAsset entry points exist on this iOS?
             unsigned int methodCount = 0;
