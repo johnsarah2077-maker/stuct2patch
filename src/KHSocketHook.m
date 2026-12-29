@@ -6,6 +6,7 @@
 
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <netinet/tcp.h>
 #include <sys/uio.h>
 #include <sys/time.h>
 #include <netinet/in.h>
@@ -778,6 +779,7 @@ static int kh_connect(int fd, const struct sockaddr *addr, socklen_t length) {
     // look at next (and its IPs can be compared against DNS-poisoning pools).
     NSString *callerNote = hostname.length ? @"" :
         [NSString stringWithFormat:@", 调用方=%@", kh_caller_image(__builtin_return_address(0))];
+    kh_track_connection(fd, target);
     KHLogRecordConnection(target, YES, YES, elapsedMs, nil);
     KHLogThrottled([NSString stringWithFormat:@"ok-%@", hostname.length ? hostname : target], 5.0,
                     KHLogLevelInfo, @"net",
@@ -786,6 +788,69 @@ static int kh_connect(int fd, const struct sockaddr *addr, socklen_t length) {
     KHLogDebug(@"connect ok fd=%d %@ %.1fms", fd, target, elapsedMs);
     kh_breaker_record(YES);
     return 0; // caller believes it is connected to the original destination
+}
+
+#pragma mark - Per-connection stats (lifetime + bytes)
+
+/* Video quality depends on how much a proxied connection actually moves and
+ * how long it lives. Remember each fd we proxied, then read the kernel's
+ * per-connection counters (TCP_CONNECTION_INFO) at close(): a healthy stream
+ * shows a long lifetime with megabytes received; a connection that dies after
+ * a few hundred ms with almost no data means the far end (or TLS) rejected us. */
+typedef struct kh_conn_stat {
+    int inUse;
+    double start;
+    char host[200];
+} kh_conn_stat;
+static kh_conn_stat g_connStats[1024];
+static pthread_mutex_t g_connStatsLock = PTHREAD_MUTEX_INITIALIZER;
+
+static void kh_track_connection(int fd, NSString *target) {
+    if (fd < 0 || fd >= 1024) return;
+    pthread_mutex_lock(&g_connStatsLock);
+    g_connStats[fd].inUse = 1;
+    g_connStats[fd].start = KHMonotonicSeconds();
+    snprintf(g_connStats[fd].host, sizeof(g_connStats[fd].host), "%s",
+             (target ?: @"?").UTF8String ?: "?");
+    pthread_mutex_unlock(&g_connStatsLock);
+}
+
+static int (*kh_orig_close)(int);
+
+static int kh_close(int fd) {
+    if (fd >= 0 && fd < 1024) {
+        kh_conn_stat snapshot;
+        BOOL have = NO;
+        pthread_mutex_lock(&g_connStatsLock);
+        if (g_connStats[fd].inUse) {
+            snapshot = g_connStats[fd];
+            g_connStats[fd].inUse = 0;
+            have = YES;
+        }
+        pthread_mutex_unlock(&g_connStatsLock);
+        if (have) {
+            double elapsed = KHMonotonicSeconds() - snapshot.start;
+            unsigned long long rx = 0, tx = 0, retrans = 0;
+#ifdef TCP_CONNECTION_INFO
+            struct tcp_connection_info info;
+            socklen_t ilen = sizeof(info);
+            memset(&info, 0, sizeof(info));
+            if (getsockopt(fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &ilen) == 0) {
+                rx = info.tcpi_rxbytes;
+                tx = info.tcpi_txbytes;
+                retrans = info.tcpi_txretransmitbytes;
+            }
+#endif
+            double kbps = elapsed > 0.05 ? ((double)rx / 1024.0) / elapsed : 0.0;
+            KHLogThrottled([NSString stringWithFormat:@"connend-%@", snapshot.host], 3.0,
+                            KHLogLevelInfo, @"net",
+                            @"连接结束 %@ 存活 %.1fs 收 %lluKB 发 %lluKB 重传 %lluKB (%.0f KB/s)",
+                            [NSString stringWithUTF8String:snapshot.host],
+                            elapsed, rx / 1024, tx / 1024, retrans / 1024, kbps);
+        }
+    }
+    if (!kh_orig_close) return -1;
+    return kh_orig_close(fd);
 }
 
 #pragma mark - connectx() observation
@@ -927,6 +992,7 @@ void KHMeasureProxyLatency(KHProxyProfile *profile,
             { "connectx",    (void *)kh_connectx,    (void **)&kh_orig_connectx },
             { "DNSServiceGetAddrInfo", (void *)kh_DNSServiceGetAddrInfo,
               (void **)&kh_orig_DNSServiceGetAddrInfo },
+            { "close", (void *)kh_close, (void **)&kh_orig_close },
         };
         kh_rebind_symbols(rebindings, sizeof(rebindings) / sizeof(rebindings[0]));
 
@@ -952,6 +1018,9 @@ void KHMeasureProxyLatency(KHProxyProfile *profile,
         if (!kh_orig_DNSServiceGetAddrInfo) {
             kh_orig_DNSServiceGetAddrInfo = (kh_dnsgetaddrinfo_fn)
                 dlsym(RTLD_DEFAULT, "DNSServiceGetAddrInfo");
+        }
+        if (!kh_orig_close) {
+            kh_orig_close = (int (*)(int))dlsym(RTLD_DEFAULT, "close");
         }
         KHLogWrite(KHLogLevelInfo, @"hook",
                     @"socket hook installed (connect=%@ getaddrinfo=%@ connectx=%@ dnsget=%@) | TCP 代理需开启「低级重定向」；QUIC 阻断随总开关独立生效",
