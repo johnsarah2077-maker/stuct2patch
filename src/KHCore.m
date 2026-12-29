@@ -189,6 +189,10 @@ static NSString *KHURLEncode(NSString *value) {
             [self reportError:(error ?: [self errorWithMessage:@"生成核心配置失败"]) to:completion];
             return;
         }
+        // Start every session with a fresh sing-box.log: the file is appended
+        // across launches, and re-reading last session's lines hid [video] logs.
+        [[NSFileManager defaultManager] removeItemAtPath:[self coreLogFilePath] error:NULL];
+        _coreLogOffset = 0;
         NSError *startError = nil;
         BOOL ok = KeyholecoreStart(config, &startError);
         if (!ok) {
@@ -212,13 +216,17 @@ static NSString *KHURLEncode(NSString *value) {
 #endif
 }
 
+- (NSString *)coreLogFilePath {
+    NSString *base = NSTemporaryDirectory() ?: @"/tmp";
+    return [[base stringByAppendingPathComponent:@"keyhole-core"]
+            stringByAppendingPathComponent:@"sing-box.log"];
+}
+
 /** sing-box writes its own log to <workdir>/sing-box.log. Copy new lines into
  *  Keyhole's ring log (incremental, by byte offset) so "查看运行日志" / copy
  *  shows core-side errors too. */
 - (void)dumpCoreLogTail {
-    NSString *base = NSTemporaryDirectory() ?: @"/tmp";
-    NSString *path = [[base stringByAppendingPathComponent:@"keyhole-core"]
-                      stringByAppendingPathComponent:@"sing-box.log"];
+    NSString *path = [self coreLogFilePath];
     NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:path];
     if (!handle) return;
     @try {
@@ -230,10 +238,21 @@ static NSString *KHURLEncode(NSString *value) {
             NSString *text = data.length
                 ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
             if (text.length) {
+                // Only WARN/ERROR lines: INFO lines (one per connection) used
+                // to flood the 600-line ring log and push [video] lines out.
+                NSMutableArray<NSString *> *kept = [NSMutableArray array];
                 for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
                     NSString *trimmed = [line stringByTrimmingCharactersInSet:
                                          [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                    if (trimmed.length) KHLogWrite(KHLogLevelInfo, @"sbox", @"%@", trimmed);
+                    if (!trimmed.length) continue;
+                    if ([trimmed containsString:@"ERROR"] || [trimmed containsString:@"WARN"] ||
+                        [trimmed containsString:@"FATAL"]) {
+                        [kept addObject:trimmed];
+                    }
+                }
+                NSUInteger start = kept.count > 60 ? kept.count - 60 : 0;
+                for (NSUInteger i = start; i < kept.count; i++) {
+                    KHLogWrite(KHLogLevelInfo, @"sbox", @"%@", kept[i]);
                 }
             }
         }
