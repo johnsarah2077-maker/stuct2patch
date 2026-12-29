@@ -169,6 +169,9 @@ static int kh_getaddrinfo(const char *hostname, const char *service,
         for (NSArray<NSString *> *pair in pairs) g_dnsMap[pair[0]] = pair[1];
         pthread_mutex_unlock(&g_dnsLock);
         KHLogTrace(@"DNS %@ -> %lu address(es)", name, (unsigned long)pairs.count);
+        // Presence check: is getaddrinfo called at all in this process?
+        KHLogThrottled(@"dns-any", 2.0, KHLogLevelInfo, @"net",
+                        @"getaddrinfo 调用: %@ → %lu 个地址", name, (unsigned long)pairs.count);
         NSString *lower = name.lowercaseString;
         if ([lower containsString:@"googlevideo"] || [lower containsString:@"google"] ||
             [lower containsString:@"ytimg"] || [lower containsString:@"youtube"] ||
@@ -181,6 +184,32 @@ static int kh_getaddrinfo(const char *hostname, const char *service,
         }
     }
     return rc;
+}
+
+/* mDNSResponder's async resolver: used by code that does not go through
+ * getaddrinfo (DNSServiceGetAddrInfo / CFHost). Answers come from the system
+ * DNS, which in this network returns poisoned IPs for blocked hosts, and the
+ * connect() hook then only sees the poisoned IP without a hostname. Log the
+ * requested hostname; behaviour is unchanged. */
+typedef int32_t (*kh_dnsgetaddrinfo_fn)(void **sdRef, uint32_t flags,
+                                        uint32_t interfaceIndex, uint32_t protocol,
+                                        const char *hostname, void *callBack,
+                                        void *context);
+static kh_dnsgetaddrinfo_fn kh_orig_DNSServiceGetAddrInfo = NULL;
+
+static int32_t kh_DNSServiceGetAddrInfo(void **sdRef, uint32_t flags, uint32_t interfaceIndex,
+                                        uint32_t protocol, const char *hostname,
+                                        void *callBack, void *context) {
+    if (hostname && hostname[0]) {
+        NSString *name = [NSString stringWithUTF8String:hostname];
+        if (name.length) {
+            KHLogThrottled([NSString stringWithFormat:@"dnsgs-%@", name.lowercaseString], 5.0,
+                            KHLogLevelInfo, @"net", @"DNSServiceGetAddrInfo %@", name);
+        }
+    }
+    if (!kh_orig_DNSServiceGetAddrInfo) return -65537; // kDNSServiceErr_Unsupported
+    return kh_orig_DNSServiceGetAddrInfo(sdRef, flags, interfaceIndex, protocol, hostname,
+                                          callBack, context);
 }
 
 static NSString *kh_hostname_for_addr(const struct sockaddr *addr) {
@@ -840,6 +869,8 @@ void KHMeasureProxyLatency(KHProxyProfile *profile,
             { "connect",     (void *)kh_connect,     (void **)&kh_orig_connect },
             { "getaddrinfo", (void *)kh_getaddrinfo, (void **)&kh_orig_getaddrinfo },
             { "connectx",    (void *)kh_connectx,    (void **)&kh_orig_connectx },
+            { "DNSServiceGetAddrInfo", (void *)kh_DNSServiceGetAddrInfo,
+              (void **)&kh_orig_DNSServiceGetAddrInfo },
         };
         kh_rebind_symbols(rebindings, sizeof(rebindings) / sizeof(rebindings[0]));
 
@@ -862,11 +893,16 @@ void KHMeasureProxyLatency(KHProxyProfile *profile,
                                          size_t *, uint32_t *))
                 dlsym(RTLD_DEFAULT, "connectx");
         }
+        if (!kh_orig_DNSServiceGetAddrInfo) {
+            kh_orig_DNSServiceGetAddrInfo = (kh_dnsgetaddrinfo_fn)
+                dlsym(RTLD_DEFAULT, "DNSServiceGetAddrInfo");
+        }
         KHLogWrite(KHLogLevelInfo, @"hook",
-                    @"socket hook installed (connect=%@ getaddrinfo=%@ connectx=%@) | TCP 代理需开启「低级重定向」；QUIC 阻断随总开关独立生效",
+                    @"socket hook installed (connect=%@ getaddrinfo=%@ connectx=%@ dnsget=%@) | TCP 代理需开启「低级重定向」；QUIC 阻断随总开关独立生效",
                     kh_orig_connect ? @"OK" : @"MISSING",
                     kh_orig_getaddrinfo ? @"OK" : @"MISSING",
-                    kh_orig_connectx ? @"OK" : @"MISSING");
+                    kh_orig_connectx ? @"OK" : @"MISSING",
+                    kh_orig_DNSServiceGetAddrInfo ? @"OK" : @"MISSING");
     });
 }
 
