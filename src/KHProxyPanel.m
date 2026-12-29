@@ -762,7 +762,8 @@ static void KHSaveNodeDelays(NSDictionary<NSString *, NSNumber *> *delays) {
             [list addObject:@(KHSectionStored)];
         }
     }
-    [list addObject:@(KHSectionAdvanced)];
+    // 高级三开关（低级 Socket 重定向 / 阻断 QUIC / 视频代理转发）已改为内部
+    // 自动常开，不再展示给用户。
     [list addObject:@(KHSectionDiagnostics)];
     [list addObject:@(KHSectionVersion)];
     return list;

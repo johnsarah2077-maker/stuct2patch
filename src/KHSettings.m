@@ -146,6 +146,13 @@ static NSString * const kCoreSelected = @"KH.coreSelected";
     _videoRelayEnabled  = [_defaults objectForKey:[self keyFor:kVideo]]   ? [_defaults boolForKey:[self keyFor:kVideo]]   : NO;
     _activeIndex        = [_defaults objectForKey:[self keyFor:kActive]]  ? [_defaults integerForKey:[self keyFor:kActive]] : 0;
 
+    // The three "advanced" switches are not exposed in the panel any more:
+    // TCP socket redirection, QUIC blocking and the AVFoundation video relay
+    // are always on whenever a proxy is enabled.
+    _socketHookEnabled  = YES;
+    _blockQUIC          = YES;
+    _videoRelayEnabled  = YES;
+
     _coreEnabled       = [_defaults objectForKey:[self keyFor:kCoreEnabled]] ? [_defaults boolForKey:[self keyFor:kCoreEnabled]] : NO;
     _coreSubscriptionURL = KHStringValue([_defaults objectForKey:[self keyFor:kCoreSubURL]]);
     _coreNodesJSON     = KHStringValue([_defaults objectForKey:[self keyFor:kCoreNodes]]);
