@@ -81,7 +81,7 @@ func BuildConfig(nodesJSON string, selected string, socksPort int32, clashPort i
 	allOutbounds = append(allOutbounds, outbounds...)
 	allOutbounds = append(allOutbounds, map[string]any{"type": "direct", "tag": "direct"})
 
-	logOptions := map[string]any{"level": "warn", "timestamp": true}
+	logOptions := map[string]any{"level": "info", "timestamp": true}
 	if p := coreLogPath(); p != "" {
 		logOptions["output"] = p
 	}

@@ -258,11 +258,12 @@ static NSString *KHURLEncode(NSString *value) {
                                          [NSCharacterSet whitespaceAndNewlineCharacterSet]];
                     if (!trimmed.length) continue;
                     if ([trimmed containsString:@"ERROR"] || [trimmed containsString:@"WARN"] ||
-                        [trimmed containsString:@"FATAL"]) {
+                        [trimmed containsString:@"FATAL"] ||
+                        [trimmed containsString:@"googlevideo"]) {
                         [kept addObject:trimmed];
                     }
                 }
-                NSUInteger start = kept.count > 60 ? kept.count - 60 : 0;
+                NSUInteger start = kept.count > 120 ? kept.count - 120 : 0;
                 for (NSUInteger i = start; i < kept.count; i++) {
                     KHLogWrite(KHLogLevelInfo, @"sbox", @"%@", kept[i]);
                 }

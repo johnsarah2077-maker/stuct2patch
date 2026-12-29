@@ -475,6 +475,21 @@ static void kh_sbvr_enqueue(id self, SEL _cmd, CMSampleBufferRef sampleBuffer) {
     }
 }
 
+/* iOS 17 has a second enqueue entry, enqueueSampleBuffer:bufferEnqueueingInfo:.
+ * Count it too, otherwise the frame counter can miss most of the frames and
+ * make the playback look slower than it is. */
+static IMP kh_orig_sbvr_enqueue_info = NULL;
+
+static void kh_sbvr_enqueue_info(id self, SEL _cmd, CMSampleBufferRef sampleBuffer, id info) {
+    static int32_t sFramesInfo = 0;
+    int32_t n = __sync_add_and_fetch(&sFramesInfo, 1);
+    KHLogThrottled(@"sbvr-enqueue-info", 3.0, KHLogLevelInfo, @"video",
+                   @"AVSampleBufferVideoRenderer enqueue(info) 第 %d 帧 (%p)", n, (void *)sampleBuffer);
+    if (kh_orig_sbvr_enqueue_info) {
+        ((void (*)(id, SEL, CMSampleBufferRef, id))kh_orig_sbvr_enqueue_info)(self, _cmd, sampleBuffer, info);
+    }
+}
+
 #pragma mark - Why AVPlayerItem / AVPlayer are no longer hooked
 
 /*
@@ -700,6 +715,12 @@ static void KHAVInstallWithRetry(int attempt) {
                 if (enqueue) {
                     kh_orig_sbvr_enqueue = method_getImplementation(enqueue);
                     method_setImplementation(enqueue, (IMP)kh_sbvr_enqueue);
+                }
+                Method enqueueInfo = class_getInstanceMethod(sbvr,
+                    NSSelectorFromString(@"enqueueSampleBuffer:bufferEnqueueingInfo:"));
+                if (enqueueInfo) {
+                    kh_orig_sbvr_enqueue_info = method_getImplementation(enqueueInfo);
+                    method_setImplementation(enqueueInfo, (IMP)kh_sbvr_enqueue_info);
                 }
             }
             Class sbdlCls = objc_getClass("AVSampleBufferDisplayLayer");
