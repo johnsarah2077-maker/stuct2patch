@@ -19,7 +19,8 @@ typedef NS_ENUM(NSInteger, KHSection) {
     KHSectionStored       = 6,
     KHSectionAdvanced     = 7,
     KHSectionDiagnostics  = 8,
-    KHSectionCount        = 9,
+    KHSectionVersion      = 9,   // 版本号单独一行，显示在面板最底部
+    KHSectionCount        = 10,
 };
 
 static UIWindow *g_panelWindow = nil;
@@ -695,6 +696,16 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
             }
             break;
         }
+        case KHSectionVersion: {
+            cell.textLabel.text = [NSString stringWithFormat:@"Keyhole v%@", KHFullVersionString()];
+            cell.textLabel.textAlignment = NSTextAlignmentCenter;
+            cell.textLabel.font = [UIFont monospacedSystemFontOfSize:13.0
+                                                              weight:UIFontWeightMedium];
+            cell.textLabel.textColor = [UIColor secondaryLabelColor];
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            break;
+        }
         case KHSectionCount:
             break;
     }
@@ -721,6 +732,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
     }
     [list addObject:@(KHSectionAdvanced)];
     [list addObject:@(KHSectionDiagnostics)];
+    [list addObject:@(KHSectionVersion)];
     return list;
 }
 
@@ -746,6 +758,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
         case KHSectionStored:       return (NSInteger)[KHSettings shared].profiles.count + 2;
         case KHSectionAdvanced:     return 3;
         case KHSectionDiagnostics:  return 3;
+        case KHSectionVersion:      return 1;
         case KHSectionCount:        return 0;
     }
     return 0;
@@ -790,9 +803,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
         case KHSectionAdvanced:
             return @"低级 Socket 重定向：接管 TCP（含 Cronet/视频流），交给当前代理。\n阻断 QUIC：拦 UDP/443，促使回退 TCP。\n视频代理转发：视频 CDN 改写走本机环回转发（AVPlayer 不认代理字典，只开这一项也能播）。";
         case KHSectionDiagnostics:
-            return [NSString stringWithFormat:
-                    @"Keyhole v%@\n日志同时输出到设备控制台（过滤 [Keyhole]）。视频无法播放时打开「详细日志」，在「查看运行日志」里检查 SOCKS5 错误码 / HTTP 状态码与失败原因。",
-                    KHFullVersionString()];
+            return @"日志同时输出到设备控制台（过滤 [Keyhole]）。";
         default:
             return nil;
     }
