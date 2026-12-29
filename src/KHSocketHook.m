@@ -623,6 +623,8 @@ static void kh_breaker_record(BOOL success) {
 
 #pragma mark - connect() replacement
 
+static void kh_track_connection(int fd, NSString *target);
+
 /** YES when `address` (a return address) lives in Keyhole.dylib itself. The
  *  embedded Go core (sing-box) calls connect() from code compiled INTO this
  *  dylib; those connections must never be re-hooked. Without this check the
