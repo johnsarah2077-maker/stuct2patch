@@ -6,6 +6,7 @@
 
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import <dlfcn.h>
 
 #pragma mark - Scope
@@ -207,6 +208,33 @@ static id KHAVRewriteFigValue(id value, int depth, BOOL *changed) {
 
 #pragma mark - AVPlayerItem observation (diagnostics only)
 
+/** Log an AVAsset (class + URL if it has one). Used by the player diagnostics. */
+static void KHAVLogAssetObject(id asset, NSString *where) {
+    if (!asset) return;
+    NSString *className = NSStringFromClass([asset class]) ?: @"?";
+    NSString *urlDesc = @"-";
+    @try {
+        if ([asset respondsToSelector:@selector(URL)]) {
+            id u = ((id (*)(id, SEL))objc_msgSend)(asset, @selector(URL));
+            if ([u isKindOfClass:[NSURL class]]) {
+                urlDesc = [(NSURL *)u absoluteString] ?: @"?";
+            }
+        }
+    } @catch (NSException *e) {}
+    if (urlDesc.length > 160) urlDesc = [urlDesc substringToIndex:160];
+    KHLogThrottled([NSString stringWithFormat:@"assetobj-%@-%@", where, className],
+                   5.0, KHLogLevelInfo, @"video",
+                   @"%@ class=%@ URL=%@", where, className, urlDesc);
+}
+
+static void KHAVLogPlayerItem(id item, NSString *where) {
+    if (!item) return;
+    @try {
+        id asset = ((id (*)(id, SEL))objc_msgSend)(item, @selector(asset));
+        KHAVLogAssetObject(asset, where);
+    } @catch (NSException *e) {}
+}
+
 /* Observation only: logs the URL passed to AVPlayerItem. Needed to tell
  * whether YouTube builds items straight from a URL (which should have gone
  * through the AVURLAsset hooks) or from an asset that never hits them. */
@@ -220,6 +248,41 @@ static id KHAVRewriteFigValue(id value, int depth, BOOL *changed) {
 + (AVPlayerItem *)khav_playerItemWithURL:(NSURL *)URL {
     @try { KHAVLogAssetURL(URL, @"+AVPlayerItem"); } @catch (NSException *e) {}
     return [self khav_playerItemWithURL:URL];
+}
+
+- (instancetype)khav_itemInitWithAsset:(id)asset {
+    @try { KHAVLogAssetObject(asset, @"AVPlayerItem(asset)"); } @catch (NSException *e) {}
+    return [self khav_itemInitWithAsset:asset];
+}
+
+- (instancetype)khav_itemInitWithAsset:(id)asset
+             automaticallyLoadedAssetKeys:(id)keys {
+    @try { KHAVLogAssetObject(asset, @"AVPlayerItem(asset,keys)"); } @catch (NSException *e) {}
+    return [self khav_itemInitWithAsset:asset automaticallyLoadedAssetKeys:keys];
+}
+
+@end
+
+#pragma mark - AVPlayer observation (diagnostics only)
+
+/* Observation only: AVURLAsset / AVPlayerItem hooks never fired on YouTube
+ * 21.51 (iOS 27). Log what AVPlayer itself is handed — item / asset / URL —
+ * to find where the media URL enters the player. */
+@implementation AVPlayer (KHAVRelayObserve)
+
+- (instancetype)khav_playerInitWithPlayerItem:(id)item {
+    @try { KHAVLogPlayerItem(item, @"AVPlayer(item)"); } @catch (NSException *e) {}
+    return [self khav_playerInitWithPlayerItem:item];
+}
+
+- (void)khav_replaceCurrentItemWithPlayerItem:(id)item {
+    @try { KHAVLogPlayerItem(item, @"AVPlayer.replaceItem"); } @catch (NSException *e) {}
+    [self khav_replaceCurrentItemWithPlayerItem:item];
+}
+
+- (instancetype)khav_playerInitWithURL:(NSURL *)URL {
+    @try { KHAVLogAssetURL(URL, @"AVPlayer(URL)"); } @catch (NSException *e) {}
+    return [self khav_playerInitWithURL:URL];
 }
 
 @end
@@ -320,6 +383,21 @@ static void KHAVInstallWithRetry(int attempt) {
                              @selector(khav_itemInitWithURL:), NO);
                 KHAVSwizzle(playerItem, @selector(playerItemWithURL:),
                              @selector(khav_playerItemWithURL:), YES);
+                KHAVSwizzle(playerItem, @selector(initWithAsset:),
+                             @selector(khav_itemInitWithAsset:), NO);
+                KHAVSwizzle(playerItem,
+                             @selector(initWithAsset:automaticallyLoadedAssetKeys:),
+                             @selector(khav_itemInitWithAsset:automaticallyLoadedAssetKeys:), NO);
+            }
+
+            Class player = objc_getClass("AVPlayer");
+            if (player) {
+                KHAVSwizzle(player, @selector(initWithPlayerItem:),
+                             @selector(khav_playerInitWithPlayerItem:), NO);
+                KHAVSwizzle(player, @selector(replaceCurrentItemWithPlayerItem:),
+                             @selector(khav_replaceCurrentItemWithPlayerItem:), NO);
+                KHAVSwizzle(player, @selector(initWithURL:),
+                             @selector(khav_playerInitWithURL:), NO);
             }
 
             // If the app dies while a segment is in flight, the crash report
