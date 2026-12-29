@@ -508,36 +508,30 @@ static NSString *KHURLEncode(NSString *value) {
     }];
 }
 
-- (void)measureNodes:(NSArray<KHCoreNode *> *)nodes
-               index:(NSUInteger)index
-             results:(NSMutableDictionary<NSString *, NSNumber *> *)results
-          completion:(void (^)(NSDictionary<NSString *, NSNumber *> *))completion {
-    if (index >= nodes.count) {
-        NSDictionary *snapshot = [results copy];
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(snapshot); });
-        return;
-    }
-    KHCoreNode *node = nodes[index];
-    [self measureDelayForNode:node.name completion:^(NSInteger ms, NSString *detail) {
-        results[node.name] = @(ms);
-        [self measureNodes:nodes index:index + 1 results:results completion:completion];
-    }];
-}
-
 - (void)measureAllDelaysWithCompletion:
     (void (^ _Nullable)(NSDictionary<NSString *, NSNumber *> *results))completion {
     NSMutableArray<KHCoreNode *> *nodes = [NSMutableArray array];
     for (KHCoreNode *node in self.nodes) {
         if (!node.info) [nodes addObject:node];
     }
-    NSMutableDictionary *results = [NSMutableDictionary dictionary];
     if (nodes.count == 0) {
         if (completion) completion(@{});
         return;
     }
-    [self measureNodes:nodes index:0 results:results completion:^(NSDictionary<NSString *, NSNumber *> *snapshot) {
-        if (completion) completion(snapshot);
-    }];
+    // Run every delay test at once: 25 sequential probes took ~50 s, which
+    // looked like "测速没反应". Concurrent probes finish in one timeout window.
+    NSMutableDictionary<NSString *, NSNumber *> *results = [NSMutableDictionary dictionary];
+    __block NSInteger remaining = (NSInteger)nodes.count;
+    for (KHCoreNode *node in nodes) {
+        [self measureDelayForNode:node.name completion:^(NSInteger ms, NSString *detail) {
+            results[node.name] = @(ms);
+            remaining -= 1;
+            if (remaining <= 0) {
+                NSDictionary *snapshot = [results copy];
+                if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(snapshot); });
+            }
+        }];
+    }
 }
 
 @end
