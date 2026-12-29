@@ -480,13 +480,16 @@ static void kh_sbvr_enqueue(id self, SEL _cmd, CMSampleBufferRef sampleBuffer) {
  * make the playback look slower than it is. */
 static IMP kh_orig_sbvr_enqueue_info = NULL;
 
-static void kh_sbvr_enqueue_info(id self, SEL _cmd, CMSampleBufferRef sampleBuffer, id info) {
+static void kh_sbvr_enqueue_info(id self, SEL _cmd, CMSampleBufferRef sampleBuffer, void *info) {
+    // The second argument is NOT an ObjC object (it is an enqueueing-info
+    // struct pointer). Declared as `id` it was ARC-retained on entry and
+    // crashed in objc_retain. Keep it as a plain pointer.
     static int32_t sFramesInfo = 0;
     int32_t n = __sync_add_and_fetch(&sFramesInfo, 1);
     KHLogThrottled(@"sbvr-enqueue-info", 3.0, KHLogLevelInfo, @"video",
                    @"AVSampleBufferVideoRenderer enqueue(info) 第 %d 帧 (%p)", n, (void *)sampleBuffer);
     if (kh_orig_sbvr_enqueue_info) {
-        ((void (*)(id, SEL, CMSampleBufferRef, id))kh_orig_sbvr_enqueue_info)(self, _cmd, sampleBuffer, info);
+        ((void (*)(id, SEL, CMSampleBufferRef, void *))kh_orig_sbvr_enqueue_info)(self, _cmd, sampleBuffer, info);
     }
 }
 
