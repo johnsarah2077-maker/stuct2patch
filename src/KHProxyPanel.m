@@ -453,6 +453,11 @@ static void KHSaveNodeDelays(NSDictionary<NSString *, NSNumber *> *delays) {
 
 - (void)refreshStatuses {
     KHSettings *settings = [KHSettings shared];
+    // The save button's validity depends on coreEnabled / the manual fields,
+    // both of which change without the panel being re-opened. Recompute here so
+    // toggling a switch updates it right away (before this it stayed grey
+    // until the panel was closed and opened again).
+    [self updateSaveButton];
     NSUInteger generation = ++self.pingGeneration;
     NSInteger count = (NSInteger)settings.profiles.count;
 
@@ -925,6 +930,7 @@ static void KHSaveNodeDelays(NSDictionary<NSString *, NSNumber *> *delays) {
     KHSettings *settings = [KHSettings shared];
     settings.enabled = control.on;
     [settings save];      // persist + publish the runtime snapshot at once
+    [self updateSaveButton];
 }
 
 - (void)socketChanged:(UISwitch *)control {
@@ -959,6 +965,7 @@ static void KHSaveNodeDelays(NSDictionary<NSString *, NSNumber *> *delays) {
     KHSettings *settings = [KHSettings shared];
     settings.coreEnabled = control.on;
     [settings save];
+    [self updateSaveButton];
     if (control.on) {
         [[KHCore shared] startWithCompletion:^(NSError * _Nullable error) {
             if (error) {
