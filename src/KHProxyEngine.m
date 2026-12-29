@@ -114,7 +114,42 @@ BOOL KHProxyEngineBypassed(void) {
 @interface NSURLSession (KHProxyHooks)
 @end
 
+static void KHLogTaskRequest(NSURLRequest *request, NSString *where) {
+    @try {
+        if (![request isKindOfClass:[NSURLRequest class]]) return;
+        NSURL *url = request.URL;
+        if (!url) return;
+        NSString *s = url.absoluteString ?: @"(nil)";
+        if (s.length > 200) s = [s substringToIndex:200];
+        KHLogThrottled([NSString stringWithFormat:@"nsurlreq-%@-%@", where, url.host ?: @"?"],
+                       5.0, KHLogLevelInfo, @"net",
+                       @"NSURLSession %@ → %@", where, s);
+    } @catch (NSException *exception) {}
+}
+
 @implementation NSURLSession (KHProxyHooks)
+
+- (NSURLSessionDataTask *)kh_dataTaskWithRequest:(NSURLRequest *)request {
+    KHLogTaskRequest(request, @"dataTask(request)");
+    return [self kh_dataTaskWithRequest:request];
+}
+
+- (NSURLSessionDataTask *)kh_dataTaskWithRequest:(NSURLRequest *)request
+                               completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completionHandler {
+    KHLogTaskRequest(request, @"dataTask(request,cb)");
+    return [self kh_dataTaskWithRequest:request completionHandler:completionHandler];
+}
+
+- (NSURLSessionDataTask *)kh_dataTaskWithURL:(NSURL *)url {
+    KHLogTaskRequest(url ? [NSURLRequest requestWithURL:url] : nil, @"dataTask(url)");
+    return [self kh_dataTaskWithURL:url];
+}
+
+- (NSURLSessionDataTask *)kh_dataTaskWithURL:(NSURL *)url
+                           completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))completionHandler {
+    KHLogTaskRequest(url ? [NSURLRequest requestWithURL:url] : nil, @"dataTask(url,cb)");
+    return [self kh_dataTaskWithURL:url completionHandler:completionHandler];
+}
 
 + (NSURLSession *)kh_sessionWithConfiguration:(NSURLSessionConfiguration *)configuration {
     [KHProxyEngine applyProxyToConfiguration:configuration];
@@ -189,6 +224,17 @@ static CFDictionaryRef kh_CFNetworkCopySystemProxySettings(void) {
                    @selector(kh_sessionWithConfiguration:), YES);
         KHSwizzle(sessionClass, @selector(sessionWithConfiguration:delegate:delegateQueue:),
                    @selector(kh_sessionWithConfiguration:delegate:delegateQueue:), YES);
+        // Request-level visibility: the connect() hook only shows sockets, so
+        // an NSURLSession fetch through the SOCKS dictionary was completely
+        // invisible before. Host-level, throttled to one line per host / 5 s.
+        KHSwizzle(sessionClass, @selector(dataTaskWithRequest:),
+                   @selector(kh_dataTaskWithRequest:), NO);
+        KHSwizzle(sessionClass, @selector(dataTaskWithRequest:completionHandler:),
+                   @selector(kh_dataTaskWithRequest:completionHandler:), NO);
+        KHSwizzle(sessionClass, @selector(dataTaskWithURL:),
+                   @selector(kh_dataTaskWithURL:), NO);
+        KHSwizzle(sessionClass, @selector(dataTaskWithURL:completionHandler:),
+                   @selector(kh_dataTaskWithURL:completionHandler:), NO);
 
         struct rebinding rebindings[] = {
             { "CFNetworkCopySystemProxySettings",

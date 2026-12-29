@@ -285,6 +285,52 @@ static void KHAVLogPlayerItem(id item, NSString *where) {
     return [self khav_playerInitWithURL:URL];
 }
 
++ (instancetype)khav_playerWithPlayerItem:(id)item {
+    @try { KHAVLogPlayerItem(item, @"+AVPlayer(item)"); } @catch (NSException *e) {}
+    return [self khav_playerWithPlayerItem:item];
+}
+
++ (instancetype)khav_playerWithURL:(NSURL *)URL {
+    @try { KHAVLogAssetURL(URL, @"+AVPlayer(URL)"); } @catch (NSException *e) {}
+    return [self khav_playerWithURL:URL];
+}
+
+@end
+
+#pragma mark - AVPlayerLayer / AVSampleBufferDisplayLayer observation
+
+static void KHAVLogPlayerClass(id obj, NSString *where) {
+    if (!obj) return;
+    KHLogThrottled([NSString stringWithFormat:@"avpl-%@", where], 5.0,
+                   KHLogLevelInfo, @"video", @"%@ class=%@",
+                   where, NSStringFromClass([obj class]) ?: @"?");
+}
+
+/* AVPlayerLayer is how most players put an AVPlayer on screen; if this fires
+ * while AVPlayer-init hooks do not, the player object came from somewhere we
+ * have not hooked (class factory, private API, another image). */
+@implementation AVPlayerLayer (KHAVRelayObserve)
+
++ (instancetype)khav_playerLayerWithPlayer:(id)player {
+    @try { KHAVLogPlayerClass(player, @"+AVPlayerLayer(player)"); } @catch (NSException *e) {}
+    return [self khav_playerLayerWithPlayer:player];
+}
+
+- (void)khav_setPlayer:(id)player {
+    @try { KHAVLogPlayerClass(player, @"AVPlayerLayer.setPlayer"); } @catch (NSException *e) {}
+    [self khav_setPlayer:player];
+}
+
+@end
+
+@implementation AVSampleBufferDisplayLayer (KHAVRelayObserve)
+
+- (instancetype)khav_sbInit {
+    KHLogThrottled(@"sbdl-init", 3.0, KHLogLevelInfo, @"video",
+                   @"AVSampleBufferDisplayLayer init");
+    return [self khav_sbInit];
+}
+
 @end
 
 #pragma mark - Why AVPlayerItem / AVPlayer are no longer hooked
@@ -304,6 +350,36 @@ static void KHAVLogPlayerItem(id item, NSString *where) {
  * The "video relay crashes the app" reports started with this hook set, so it
  * is gone. Fewer places where we run code inside AVFoundation's own init paths
  * is strictly better. */
+
+/** Selectors of `cls` (instance methods) that start with any of the prefixes,
+ *  joined for a one-line startup log: tells which entry points this iOS
+ *  version actually exposes, so a missing hook is visible instead of guessed. */
+static BOOL KHAVClassDeclaresSelector(Class cls, SEL sel, BOOL isClassMethod) {
+    Class target = isClassMethod ? object_getClass(cls) : cls;
+    unsigned int count = 0;
+    Method *methods = class_copyMethodList(target, &count);
+    BOOL found = NO;
+    for (unsigned int i = 0; i < count; i++) {
+        if (method_getName(methods[i]) == sel) { found = YES; break; }
+    }
+    free(methods);
+    return found;
+}
+
+static NSString *KHAVMethodListDescription(Class cls, NSArray<NSString *> *prefixes) {
+    if (!cls) return @"-";
+    unsigned int count = 0;
+    Method *methods = class_copyMethodList(cls, &count);
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (unsigned int i = 0; i < count; i++) {
+        NSString *name = NSStringFromSelector(method_getName(methods[i]));
+        for (NSString *prefix in prefixes) {
+            if ([name hasPrefix:prefix]) { [names addObject:name]; break; }
+        }
+    }
+    free(methods);
+    return names.count ? [names componentsJoinedByString:@", "] : @"-";
+}
 
 #pragma mark - Install
 
@@ -398,7 +474,37 @@ static void KHAVInstallWithRetry(int attempt) {
                              @selector(khav_replaceCurrentItemWithPlayerItem:), NO);
                 KHAVSwizzle(player, @selector(initWithURL:),
                              @selector(khav_playerInitWithURL:), NO);
+                // Class factories: +playerWithPlayerItem: / +playerWithURL: were
+                // the only AVPlayer entry points not covered on iOS 27.
+                KHAVSwizzle(player, @selector(playerWithPlayerItem:),
+                             @selector(khav_playerWithPlayerItem:), YES);
+                KHAVSwizzle(player, @selector(playerWithURL:),
+                             @selector(khav_playerWithURL:), YES);
+                KHLogWrite(KHLogLevelInfo, @"video", @"AVPlayer 入口: %@",
+                            KHAVMethodListDescription(player, @[@"initWith", @"playerWith", @"replace"]));
             }
+
+            Class playerLayer = objc_getClass("AVPlayerLayer");
+            if (playerLayer) {
+                KHAVSwizzle(playerLayer, @selector(playerLayerWithPlayer:),
+                             @selector(khav_playerLayerWithPlayer:), YES);
+                KHAVSwizzle(playerLayer, @selector(setPlayer:),
+                             @selector(khav_setPlayer:), NO);
+                KHLogWrite(KHLogLevelInfo, @"video", @"AVPlayerLayer 入口: %@",
+                            KHAVMethodListDescription(playerLayer, @[@"initWith", @"playerLayerWith", @"setPlayer"]));
+            }
+
+            // -init is inherited from CALayer; only hook it if the class
+            // implements its own, otherwise every CALayer init in the app
+            // would log.
+            Class sbdl = objc_getClass("AVSampleBufferDisplayLayer");
+            if (sbdl && KHAVClassDeclaresSelector(sbdl, @selector(init), NO)) {
+                KHAVSwizzle(sbdl, @selector(init), @selector(khav_sbInit), NO);
+            }
+
+            KHLogWrite(KHLogLevelInfo, @"video", @"AVPlayerItem 入口: %@",
+                        KHAVMethodListDescription(objc_getClass("AVPlayerItem"),
+                                                  @[@"initWith", @"playerItemWith"]));
 
             // If the app dies while a segment is in flight, the crash report
             // names the URL instead of saying "video crashed".
