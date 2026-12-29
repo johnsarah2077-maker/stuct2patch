@@ -151,6 +151,34 @@ static void KHLogTaskRequest(NSURLRequest *request, NSString *where) {
     return [self kh_dataTaskWithURL:url completionHandler:completionHandler];
 }
 
+- (NSURLSessionDownloadTask *)kh_downloadTaskWithRequest:(NSURLRequest *)request {
+    KHLogTaskRequest(request, @"downloadTask(request)");
+    return [self kh_downloadTaskWithRequest:request];
+}
+
+- (NSURLSessionDownloadTask *)kh_downloadTaskWithRequest:(NSURLRequest *)request
+                                       completionHandler:(void (^)(NSURL *, NSURLResponse *, NSError *))completionHandler {
+    KHLogTaskRequest(request, @"downloadTask(request,cb)");
+    return [self kh_downloadTaskWithRequest:request completionHandler:completionHandler];
+}
+
+- (NSURLSessionDownloadTask *)kh_downloadTaskWithURL:(NSURL *)url {
+    KHLogTaskRequest(url ? [NSURLRequest requestWithURL:url] : nil, @"downloadTask(url)");
+    return [self kh_downloadTaskWithURL:url];
+}
+
+- (NSURLSessionDownloadTask *)kh_downloadTaskWithURL:(NSURL *)url
+                                   completionHandler:(void (^)(NSURL *, NSURLResponse *, NSError *))completionHandler {
+    KHLogTaskRequest(url ? [NSURLRequest requestWithURL:url] : nil, @"downloadTask(url,cb)");
+    return [self kh_downloadTaskWithURL:url completionHandler:completionHandler];
+}
+
+- (NSURLSessionStreamTask *)kh_streamTaskWithHostName:(NSString *)hostname port:(NSInteger)port {
+    KHLogThrottled([NSString stringWithFormat:@"nsurlreq-stream-%@", hostname ?: @"?"], 5.0,
+                   KHLogLevelInfo, @"net", @"NSURLSession streamTask → %@:%ld", hostname ?: @"?", (long)port);
+    return [self kh_streamTaskWithHostName:hostname port:port];
+}
+
 + (NSURLSession *)kh_sessionWithConfiguration:(NSURLSessionConfiguration *)configuration {
     [KHProxyEngine applyProxyToConfiguration:configuration];
     return [self kh_sessionWithConfiguration:configuration];
@@ -161,6 +189,23 @@ static void KHLogTaskRequest(NSURLRequest *request, NSString *where) {
                                  delegateQueue:(nullable NSOperationQueue *)queue {
     [KHProxyEngine applyProxyToConfiguration:configuration];
     return [self kh_sessionWithConfiguration:configuration delegate:delegate delegateQueue:queue];
+}
+
+@end
+
+@interface NSURLConnection (KHProxyHooks)
+@end
+
+@implementation NSURLConnection (KHProxyHooks)
+
++ (NSURLConnection *)kh_connectionWithRequest:(NSURLRequest *)request delegate:(id)delegate {
+    KHLogTaskRequest(request, @"NSURLConnection");
+    return [self kh_connectionWithRequest:request delegate:delegate];
+}
+
+- (instancetype)kh_connInitWithRequest:(NSURLRequest *)request delegate:(id)delegate {
+    KHLogTaskRequest(request, @"NSURLConnection(init)");
+    return [self kh_connInitWithRequest:request delegate:delegate];
 }
 
 @end
@@ -235,6 +280,24 @@ static CFDictionaryRef kh_CFNetworkCopySystemProxySettings(void) {
                    @selector(kh_dataTaskWithURL:), NO);
         KHSwizzle(sessionClass, @selector(dataTaskWithURL:completionHandler:),
                    @selector(kh_dataTaskWithURL:completionHandler:), NO);
+        KHSwizzle(sessionClass, @selector(downloadTaskWithRequest:),
+                   @selector(kh_downloadTaskWithRequest:), NO);
+        KHSwizzle(sessionClass, @selector(downloadTaskWithRequest:completionHandler:),
+                   @selector(kh_downloadTaskWithRequest:completionHandler:), NO);
+        KHSwizzle(sessionClass, @selector(downloadTaskWithURL:),
+                   @selector(kh_downloadTaskWithURL:), NO);
+        KHSwizzle(sessionClass, @selector(downloadTaskWithURL:completionHandler:),
+                   @selector(kh_downloadTaskWithURL:completionHandler:), NO);
+        KHSwizzle(sessionClass, @selector(streamTaskWithHostName:port:),
+                   @selector(kh_streamTaskWithHostName:port:), NO);
+
+        // NSURLConnection is deprecated but still present in old code paths
+        // (it goes through the same CFNetwork stack).
+        Class connClass = [NSURLConnection class];
+        KHSwizzle(connClass, @selector(connectionWithRequest:delegate:),
+                   @selector(kh_connectionWithRequest:delegate:), YES);
+        KHSwizzle(connClass, @selector(initWithRequest:delegate:),
+                   @selector(kh_connInitWithRequest:delegate:), NO);
 
         struct rebinding rebindings[] = {
             { "CFNetworkCopySystemProxySettings",

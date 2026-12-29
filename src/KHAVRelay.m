@@ -295,6 +295,21 @@ static void KHAVLogPlayerItem(id item, NSString *where) {
     return [self khav_playerWithURL:URL];
 }
 
+/* iOS 27 lists two private AVPlayer initialisers (initWithDispatchQueue:,
+ * initWithFigPlayer:) that the public hooks never see. Log them. */
+- (instancetype)khav_playerInitWithDispatchQueue:(id)queue {
+    KHLogThrottled(@"avplayer-dq", 3.0, KHLogLevelInfo, @"video",
+                   @"-[AVPlayer initWithDispatchQueue:] (private) queue=%@",
+                   NSStringFromClass([queue class]) ?: @"?");
+    return [self khav_playerInitWithDispatchQueue:queue];
+}
+
+- (instancetype)khav_playerInitWithFigPlayer:(id)figPlayer {
+    KHLogThrottled(@"avplayer-fig", 3.0, KHLogLevelInfo, @"video",
+                   @"-[AVPlayer initWithFigPlayer:] (private)");
+    return [self khav_playerInitWithFigPlayer:figPlayer];
+}
+
 @end
 
 #pragma mark - AVPlayerLayer / AVSampleBufferDisplayLayer observation
@@ -329,6 +344,84 @@ static void KHAVLogPlayerClass(id obj, NSString *where) {
     KHLogThrottled(@"sbdl-init", 3.0, KHLogLevelInfo, @"video",
                    @"AVSampleBufferDisplayLayer init");
     return [self khav_sbInit];
+}
+
+- (void)khav_enqueueSampleBuffer:(CMSampleBufferRef)sampleBuffer {
+    static int32_t sFrames = 0;
+    int32_t n = __sync_add_and_fetch(&sFrames, 1);
+    KHLogThrottled(@"sbdl-enqueue", 3.0, KHLogLevelInfo, @"video",
+                   @"AVSampleBufferDisplayLayer enqueueSampleBuffer 第 %d 帧 (%p)", n, (void *)sampleBuffer);
+    [self khav_enqueueSampleBuffer:sampleBuffer];
+}
+
+@end
+
+#pragma mark - AVAssetDownloadURLSession observation
+
+/* YouTube 21.51 draws video through AVSampleBufferDisplayLayer and never
+ * touches AVPlayer's public initialisers in this process. Its HLS fetching may
+ * go through AVAssetDownloadURLSession — an NSURLSession subclass whose tasks
+ * are executed by mediaserverd, which is exactly the "network happens outside
+ * this process, but the system proxy still works" behaviour we measured.
+ * Log what this session is handed (the URLAsset URL) without changing it. */
+static void KHAVLogDownloadURLAsset(id asset, NSString *where) {
+    NSString *urlDesc = @"-";
+    @try {
+        if ([asset respondsToSelector:NSSelectorFromString(@"URL")]) {
+            id u = ((id (*)(id, SEL))objc_msgSend)(asset, NSSelectorFromString(@"URL"));
+            if ([u isKindOfClass:[NSURL class]]) urlDesc = [(NSURL *)u absoluteString] ?: @"-";
+        }
+    } @catch (NSException *e) {}
+    if (urlDesc.length > 220) urlDesc = [urlDesc substringToIndex:220];
+    KHLogWrite(KHLogLevelInfo, @"video", @"%@ URLAsset=%@ URL=%@",
+               where, NSStringFromClass([asset class]) ?: @"?", urlDesc);
+}
+
+@implementation AVAssetDownloadURLSession (KHAVRelayObserve)
+
++ (AVAssetDownloadURLSession *)khav_dlSessionWithConfiguration:(NSURLSessionConfiguration *)configuration
+                                          assetDownloadDelegate:(id)delegate
+                                                     delegateQueue:(NSOperationQueue *)delegateQueue {
+    KHLogThrottled(@"dlsession", 3.0, KHLogLevelInfo, @"video",
+                   @"AVAssetDownloadURLSession +sessionWithConfiguration:assetDownloadDelegate:delegateQueue: config=%@ proxy=%@",
+                   NSStringFromClass([configuration class]) ?: @"?",
+                   configuration.connectionProxyDictionary ? @"有" : @"无");
+    return [self khav_dlSessionWithConfiguration:configuration
+                            assetDownloadDelegate:delegate
+                                       delegateQueue:delegateQueue];
+}
+
+- (id)khav_assetDownloadTaskWithURLAsset:(id)URLAsset
+                              assetTitle:(id)title
+                        assetArtworkData:(id)artworkData
+                                 options:(id)options {
+    @try { KHAVLogDownloadURLAsset(URLAsset, @"AVAssetDownloadTask"); } @catch (NSException *e) {}
+    return [self khav_assetDownloadTaskWithURLAsset:URLAsset
+                                        assetTitle:title
+                                  assetArtworkData:artworkData
+                                           options:options];
+}
+
+- (id)khav_assetDownloadTaskWithURLAsset:(id)URLAsset
+                         destinationURL:(id)destinationURL
+                                options:(id)options {
+    @try { KHAVLogDownloadURLAsset(URLAsset, @"AVAssetDownloadTask(dest)"); } @catch (NSException *e) {}
+    return [self khav_assetDownloadTaskWithURLAsset:URLAsset
+                                    destinationURL:destinationURL
+                                           options:options];
+}
+
+- (id)khav_aggregateAssetDownloadTaskWithURLAsset:(id)URLAsset
+                                  mediaSelections:(id)mediaSelections
+                                       assetTitle:(id)title
+                                 assetArtworkData:(id)artworkData
+                                          options:(id)options {
+    @try { KHAVLogDownloadURLAsset(URLAsset, @"AVAggregateAssetDownloadTask"); } @catch (NSException *e) {}
+    return [self khav_aggregateAssetDownloadTaskWithURLAsset:URLAsset
+                                             mediaSelections:mediaSelections
+                                                  assetTitle:title
+                                            assetArtworkData:artworkData
+                                                     options:options];
 }
 
 @end
@@ -500,6 +593,45 @@ static void KHAVInstallWithRetry(int attempt) {
             Class sbdl = objc_getClass("AVSampleBufferDisplayLayer");
             if (sbdl && KHAVClassDeclaresSelector(sbdl, @selector(init), NO)) {
                 KHAVSwizzle(sbdl, @selector(init), @selector(khav_sbInit), NO);
+            }
+            if (sbdl) {
+                KHAVSwizzle(sbdl, NSSelectorFromString(@"enqueueSampleBuffer:"),
+                             @selector(khav_enqueueSampleBuffer:), NO);
+            }
+
+            // Private AVPlayer initialisers that only show up in the method
+            // list dump (initWithDispatchQueue:, initWithFigPlayer:).
+            if (player) {
+                if (KHAVClassDeclaresSelector(player, NSSelectorFromString(@"initWithDispatchQueue:"), NO)) {
+                    KHAVSwizzle(player, NSSelectorFromString(@"initWithDispatchQueue:"),
+                                 @selector(khav_playerInitWithDispatchQueue:), NO);
+                }
+                if (KHAVClassDeclaresSelector(player, NSSelectorFromString(@"initWithFigPlayer:"), NO)) {
+                    KHAVSwizzle(player, NSSelectorFromString(@"initWithFigPlayer:"),
+                                 @selector(khav_playerInitWithFigPlayer:), NO);
+                }
+            }
+
+            // AVAssetDownloadURLSession: HLS fetching possibly handled by
+            // mediaserverd. Log the URLAsset URL and the session setup.
+            Class dlSession = objc_getClass("AVAssetDownloadURLSession");
+            if (dlSession) {
+                KHLogWrite(KHLogLevelInfo, @"video", @"AVAssetDownloadURLSession 入口: %@",
+                            KHAVMethodListDescription(dlSession,
+                                                      @[@"assetDownloadTask", @"aggregateAssetDownloadTask",
+                                                        @"sessionWith", @"downloadTask"]));
+                KHAVSwizzle(dlSession,
+                             NSSelectorFromString(@"sessionWithConfiguration:assetDownloadDelegate:delegateQueue:"),
+                             @selector(khav_dlSessionWithConfiguration:assetDownloadDelegate:delegateQueue:), YES);
+                KHAVSwizzle(dlSession,
+                             NSSelectorFromString(@"assetDownloadTaskWithURLAsset:assetTitle:assetArtworkData:options:"),
+                             @selector(khav_assetDownloadTaskWithURLAsset:assetTitle:assetArtworkData:options:), NO);
+                KHAVSwizzle(dlSession,
+                             NSSelectorFromString(@"assetDownloadTaskWithURLAsset:destinationURL:options:"),
+                             @selector(khav_assetDownloadTaskWithURLAsset:destinationURL:options:), NO);
+                KHAVSwizzle(dlSession,
+                             NSSelectorFromString(@"aggregateAssetDownloadTaskWithURLAsset:mediaSelections:assetTitle:assetArtworkData:options:"),
+                             @selector(khav_aggregateAssetDownloadTaskWithURLAsset:mediaSelections:assetTitle:assetArtworkData:options:), NO);
             }
 
             KHLogWrite(KHLogLevelInfo, @"video", @"AVPlayerItem 入口: %@",
