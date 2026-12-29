@@ -964,6 +964,21 @@ static BOOL kh_relay_begin(int fd, NSString *hostname, const struct sockaddr *ad
     }
 
     int rc = kh_orig_connect(fd, (const struct sockaddr *)&local, localLen);
+    if (rc != 0 && errno == EINPROGRESS) {
+        // The app's socket is usually O_NONBLOCK; a loopback connect then
+        // reports EINPROGRESS instead of 0 even though it completes at once.
+        // Wait for writability (bounded) and read SO_ERROR like any other
+        // non-blocking connect.
+        if (kh_wait_fd(fd, POLLOUT, KHMonotonicSeconds() + 1.0) == 0) {
+            int soError = 0;
+            socklen_t elen = sizeof(soError);
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &soError, &elen) == 0 && soError == 0) {
+                rc = 0;
+            } else {
+                errno = soError;
+            }
+        }
+    }
     if (rc != 0) {
         KHLogThrottled(@"relay-connect-fail", 5.0, KHLogLevelWarning, @"net",
                         @"连接本地中继失败 errno=%d，回退同步代理", errno);
