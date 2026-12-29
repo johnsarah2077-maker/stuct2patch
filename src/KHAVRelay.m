@@ -86,11 +86,22 @@ static NSURL *KHAVMaybeWrap(NSURL *url, NSString *where) {
 
 #pragma mark - AVURLAsset
 
+/** Diagnostic: log every AVURLAsset / AVPlayerItem URL we see (one line per
+ *  host per 5 s). Tells "hook never ran" apart from "URL filter missed it". */
+static void KHAVLogAssetURL(NSURL *URL, NSString *where) {
+    NSString *desc = URL.absoluteString ?: @"(nil)";
+    if (desc.length > 160) desc = [desc substringToIndex:160];
+    KHLogThrottled([NSString stringWithFormat:@"asset-%@-%@", where, URL.host ?: @"?"],
+                    5.0, KHLogLevelInfo, @"video",
+                    @"%@ → %@", where, desc);
+}
+
 @implementation AVURLAsset (KHAVRelayHooks)
 
 - (instancetype)khav_initWithURL:(NSURL *)URL
                           options:(NSDictionary<NSString *, id> *)options {
     KHLogRecordVideoRelayHook();
+    @try { KHAVLogAssetURL(URL, @"AVURLAsset"); } @catch (NSException *e) {}
     NSURL *wrapped = nil;
     @try {
         wrapped = KHAVMaybeWrap(URL, @"AVURLAsset");
@@ -105,6 +116,7 @@ static NSURL *KHAVMaybeWrap(NSURL *url, NSString *where) {
 + (instancetype)khav_URLAssetWithURL:(NSURL *)URL
                               options:(NSDictionary<NSString *, id> *)options {
     KHLogRecordVideoRelayHook();
+    @try { KHAVLogAssetURL(URL, @"+AVURLAsset"); } @catch (NSException *e) {}
     NSURL *wrapped = nil;
     @try {
         wrapped = KHAVMaybeWrap(URL, @"+URLAssetWithURL:");
@@ -112,6 +124,25 @@ static NSURL *KHAVMaybeWrap(NSURL *url, NSString *where) {
         KHLogWrite(KHLogLevelWarning, @"video", @"改写异常（+URLAssetWithURL:）: %@", exception);
     }
     return [self khav_URLAssetWithURL:(wrapped ?: URL) options:options];
+}
+
+@end
+
+#pragma mark - AVPlayerItem observation (diagnostics only)
+
+/* Observation only: logs the URL passed to AVPlayerItem. Needed to tell
+ * whether YouTube builds items straight from a URL (which should have gone
+ * through the AVURLAsset hooks) or from an asset that never hits them. */
+@implementation AVPlayerItem (KHAVRelayObserve)
+
+- (instancetype)khav_itemInitWithURL:(NSURL *)URL {
+    @try { KHAVLogAssetURL(URL, @"AVPlayerItem"); } @catch (NSException *e) {}
+    return [self khav_itemInitWithURL:URL];
+}
+
++ (AVPlayerItem *)khav_playerItemWithURL:(NSURL *)URL {
+    @try { KHAVLogAssetURL(URL, @"+AVPlayerItem"); } @catch (NSException *e) {}
+    return [self khav_playerItemWithURL:URL];
 }
 
 @end
@@ -187,6 +218,26 @@ static void KHAVInstallWithRetry(int attempt) {
                          @selector(khav_initWithURL:options:), NO);
             KHAVSwizzle(urlAsset, @selector(URLAssetWithURL:options:),
                          @selector(khav_URLAssetWithURL:options:), YES);
+
+            // Diagnostic: which AVURLAsset entry points exist on this iOS?
+            unsigned int methodCount = 0;
+            Method *methods = class_copyMethodList(urlAsset, &methodCount);
+            NSMutableArray<NSString *> *inits = [NSMutableArray array];
+            for (unsigned int i = 0; i < methodCount; i++) {
+                NSString *name = NSStringFromSelector(method_getName(methods[i]));
+                if ([name hasPrefix:@"initWith"]) [inits addObject:name];
+            }
+            free(methods);
+            KHLogWrite(KHLogLevelInfo, @"video", @"AVURLAsset init 方法: %@",
+                        [inits componentsJoinedByString:@", "] ?: @"-");
+
+            Class playerItem = objc_getClass("AVPlayerItem");
+            if (playerItem) {
+                KHAVSwizzle(playerItem, @selector(initWithURL:),
+                             @selector(khav_itemInitWithURL:), NO);
+                KHAVSwizzle(playerItem, @selector(playerItemWithURL:),
+                             @selector(khav_playerItemWithURL:), YES);
+            }
 
             // If the app dies while a segment is in flight, the crash report
             // names the URL instead of saying "video crashed".
