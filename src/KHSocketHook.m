@@ -186,11 +186,58 @@ static int kh_getaddrinfo(const char *hostname, const char *service,
     return rc;
 }
 
-/* mDNSResponder's async resolver: used by code that does not go through
- * getaddrinfo (DNSServiceGetAddrInfo / CFHost). Answers come from the system
- * DNS, which in this network returns poisoned IPs for blocked hosts, and the
- * connect() hook then only sees the poisoned IP without a hostname. Log the
- * requested hostname; behaviour is unchanged. */
+/* mDNSResponder's async resolver: this is how YouTube's network stack resolves
+ * media hosts (rr*.googlevideo.com, redirector.googlevideo.com). Answers come
+ * from the system DNS, which in this network returns poisoned IPs; the
+ * connect() hook would then only see the poisoned IP and send it to the SOCKS
+ * proxy as a literal address (wrong server -> TLS fails -> black video).
+ *
+ * The request itself is passed through untouched. The reply callback is
+ * wrapped only to learn "this IP was handed out for this hostname", which is
+ * recorded in the same IP->hostname map the getaddrinfo hook fills. connect()
+ * then restores the hostname and lets the proxy resolve it remotely. */
+typedef void (*kh_dns_addr_reply_fn)(void *sdRef, uint32_t flags, uint32_t interfaceIndex,
+                                      int32_t errorCode, const char *hostname,
+                                      const struct sockaddr *address, uint32_t ttl,
+                                      void *context);
+
+typedef struct kh_dns_addr_ctx {
+    void *origCallBack;
+    void *origContext;
+} kh_dns_addr_ctx;
+
+static void kh_record_dns_pair(NSString *ip, NSString *name) {
+    if (!ip.length || !name.length) return;
+    pthread_mutex_lock(&g_dnsLock);
+    if (!g_dnsMap) g_dnsMap = [[NSMutableDictionary alloc] init];
+    if (g_dnsMap.count > 512) [g_dnsMap removeAllObjects];
+    g_dnsMap[ip] = name;
+    pthread_mutex_unlock(&g_dnsLock);
+}
+
+static void kh_dns_addr_reply(void *sdRef, uint32_t flags, uint32_t interfaceIndex,
+                               int32_t errorCode, const char *hostname,
+                               const struct sockaddr *address, uint32_t ttl, void *context) {
+    kh_dns_addr_ctx *ctx = (kh_dns_addr_ctx *)context;
+    if (!ctx) return;
+    if (errorCode == 0 && address && hostname && hostname[0]) {
+        NSString *ip = kh_ip_string(address);
+        NSString *name = [NSString stringWithUTF8String:hostname];
+        if (ip.length && name.length) {
+            kh_record_dns_pair(ip, name);
+            KHLogThrottled([NSString stringWithFormat:@"dnsgs-ans-%@", ip], 5.0,
+                            KHLogLevelInfo, @"net",
+                            @"DNSServiceGetAddrInfo 结果 %@ → %@（已记入域名还原）", name, ip);
+        }
+    }
+    kh_dns_addr_reply_fn orig = (kh_dns_addr_reply_fn)ctx->origCallBack;
+    if (orig) {
+        orig(sdRef, flags, interfaceIndex, errorCode, hostname, address, ttl, ctx->origContext);
+    }
+    // A query can report several addresses; the context is intentionally not
+    // freed (a few bytes per lookup) rather than risking a use-after-free.
+}
+
 typedef int32_t (*kh_dnsgetaddrinfo_fn)(void **sdRef, uint32_t flags,
                                         uint32_t interfaceIndex, uint32_t protocol,
                                         const char *hostname, void *callBack,
@@ -208,6 +255,15 @@ static int32_t kh_DNSServiceGetAddrInfo(void **sdRef, uint32_t flags, uint32_t i
         }
     }
     if (!kh_orig_DNSServiceGetAddrInfo) return -65537; // kDNSServiceErr_Unsupported
+    if (callBack) {
+        kh_dns_addr_ctx *ctx = (kh_dns_addr_ctx *)malloc(sizeof(kh_dns_addr_ctx));
+        if (ctx) {
+            ctx->origCallBack = callBack;
+            ctx->origContext = context;
+            return kh_orig_DNSServiceGetAddrInfo(sdRef, flags, interfaceIndex, protocol, hostname,
+                                                  (void *)kh_dns_addr_reply, ctx);
+        }
+    }
     return kh_orig_DNSServiceGetAddrInfo(sdRef, flags, interfaceIndex, protocol, hostname,
                                           callBack, context);
 }
