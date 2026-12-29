@@ -130,7 +130,14 @@ static BOOL g_lastPublishChanged = NO;
     // Embedded core: the manual profile is replaced by the loopback mixed
     // inbound. Everything downstream (proxy dictionary, socket hook) keeps
     // using the same fields, so no other code path needs to know.
-    BOOL coreActive = settings.coreEnabled && [KHCore shared].running;
+    // Not just `running`: at cold start the core takes ~100 ms to listen and the
+    // republish that follows it hops through the main queue (hundreds of ms
+    // more). Any NSURLSession created in that window copies an empty proxy
+    // dictionary and stays direct for its whole life - that was "no network
+    // until you open the Shorts tab". Publish the loopback endpoint as soon as
+    // the core is enabled and has not failed to start.
+    KHCore *core = [KHCore shared];
+    BOOL coreActive = settings.coreEnabled && (core.running || !core.startFailed);
     KHProxyProfile *effective = profile;
     if (coreActive) {
         KHProxyProfile *local = [KHProxyProfile blank];

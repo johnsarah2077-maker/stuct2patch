@@ -12,6 +12,7 @@
 #import "KHCore.h"
 
 #import <UIKit/UIKit.h>
+#include <unistd.h>
 
 /**
  * dylib constructor.
@@ -63,6 +64,16 @@ static void KHInitialize(void) {
                 dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                     [[KHCore shared] startIfNeeded];
                 });
+                // The published proxy already points at 127.0.0.1:10808 (see
+                // KHRuntimeConfig), so the app's first request would hit a
+                // closed port unless sing-box is listening. Wait for it here:
+                // measured ~85 ms, capped at 1.5 s, and bail out at once if the
+                // start failed (startFailed).
+                NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1.5];
+                while (![KHCore shared].running && ![KHCore shared].startFailed &&
+                       deadline.timeIntervalSinceNow > 0) {
+                    usleep(10 * 1000);
+                }
             }
 
             // No-op unless the user enabled video relay: AVFoundation media

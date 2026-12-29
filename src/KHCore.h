@@ -36,6 +36,12 @@ FOUNDATION_EXPORT NSString * const KHCoreSelectorName;      // "proxy"
 
 @property (nonatomic, readonly) BOOL available;
 @property (atomic, readonly) BOOL running;
+/** YES when the most recent start attempt failed (no nodes, config error,
+ *  sing-box refused to start). KHRuntimeConfig uses it to tell "core is
+ *  starting" (publish the loopback proxy at once, so the app's very first
+ *  request is proxied) from "core can never come up" (do not point traffic
+ *  at a dead port). */
+@property (atomic, readonly) BOOL startFailed;
 @property (nonatomic, readonly) NSInteger socksPort;
 @property (nonatomic, readonly) NSInteger clashPort;
 @property (nonatomic, copy, readonly) NSArray<KHCoreNode *> *nodes;

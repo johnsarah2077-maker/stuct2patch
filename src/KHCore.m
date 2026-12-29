@@ -24,6 +24,7 @@ NSString * const KHCoreSelectorName = @"proxy";
 
 @interface KHCore ()
 @property (atomic, readwrite) BOOL running;
+@property (atomic, readwrite) BOOL startFailed;
 @property (nonatomic, readwrite) NSInteger socksPort;
 @property (nonatomic, readwrite) NSInteger clashPort;
 @property (nonatomic, readwrite, copy) NSArray<KHCoreNode *> *nodes;
@@ -135,6 +136,16 @@ NSString * const KHCoreSelectorName = @"proxy";
     dispatch_async(dispatch_get_main_queue(), ^{ completion(error); });
 }
 
+/** Start failure: remember it and republish so the runtime config stops
+ *  pointing at the loopback port (see KHRuntimeConfig.coreActive). */
+- (void)reportStartFailure:(NSError *)error to:(void (^ _Nullable)(NSError * _Nullable))completion {
+    self.startFailed = YES;
+    [self reportError:error to:completion];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[KHSettings shared] publish];
+    });
+}
+
 static NSString *KHURLEncode(NSString *value) {
     NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
                                @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~"];
@@ -158,7 +169,7 @@ static NSString *KHURLEncode(NSString *value) {
     dispatch_async(_queue, ^{
         [self reloadNodes];
         if (self.nodes.count == 0) {
-            [self reportError:[self errorWithMessage:@"没有节点：请先导入订阅"] to:completion];
+            [self reportStartFailure:[self errorWithMessage:@"没有节点：请先导入订阅"] to:completion];
             return;
         }
         if (self.running) {
@@ -186,7 +197,7 @@ static NSString *KHURLEncode(NSString *value) {
                                                    self.secret,
                                                    &error);
         if (!config.length) {
-            [self reportError:(error ?: [self errorWithMessage:@"生成核心配置失败"]) to:completion];
+            [self reportStartFailure:(error ?: [self errorWithMessage:@"生成核心配置失败"]) to:completion];
             return;
         }
         // Start every session with a fresh sing-box.log: the file is appended
@@ -196,9 +207,10 @@ static NSString *KHURLEncode(NSString *value) {
         NSError *startError = nil;
         BOOL ok = KeyholecoreStart(config, &startError);
         if (!ok) {
-            [self reportError:(startError ?: [self errorWithMessage:@"sing-box 启动失败"]) to:completion];
+            [self reportStartFailure:(startError ?: [self errorWithMessage:@"sing-box 启动失败"]) to:completion];
             return;
         }
+        self.startFailed = NO;
         self.running = YES;
         [self dumpCoreLogTail];
         KHLogWrite(KHLogLevelInfo, @"core",
@@ -212,7 +224,7 @@ static NSString *KHURLEncode(NSString *value) {
         [self reportError:nil to:completion];
     });
 #else
-    [self reportError:[self errorWithMessage:@"此构建未包含内置核心（KH_WITH_CORE）"] to:completion];
+    [self reportStartFailure:[self errorWithMessage:@"此构建未包含内置核心（KH_WITH_CORE）"] to:completion];
 #endif
 }
 
@@ -268,6 +280,7 @@ static NSString *KHURLEncode(NSString *value) {
         if (!self.running) return;
         KeyholecoreStop(NULL);
         self.running = NO;
+        self.startFailed = NO;
         KHLogWrite(KHLogLevelInfo, @"core", @"sing-box 已停止");
         dispatch_async(dispatch_get_main_queue(), ^{
             [[KHSettings shared] publish];
