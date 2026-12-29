@@ -702,20 +702,48 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 
 #pragma mark - UITableViewDataSource / Delegate
 
+/** Sections that actually exist right now. Hidden groups are omitted from the
+ *  list instead of being returned as 0-row sections — an inset-grouped table
+ *  still reserves vertical space for an empty section, which produced a big
+ *  blank gap between 内置核心 and 高级. */
+- (NSArray<NSNumber *> *)visibleSections {
+    NSMutableArray<NSNumber *> *list = [NSMutableArray array];
+    [list addObject:@(KHSectionMaster)];
+    [list addObject:@(KHSectionCore)];
+    if (![KHSettings shared].coreEnabled) {
+        [list addObject:@(KHSectionManualToggle)];
+        if (self.manualExpanded) {
+            [list addObject:@(KHSectionType)];
+            [list addObject:@(KHSectionConnection)];
+            [list addObject:@(KHSectionAuth)];
+            [list addObject:@(KHSectionStored)];
+        }
+    }
+    [list addObject:@(KHSectionAdvanced)];
+    [list addObject:@(KHSectionDiagnostics)];
+    return list;
+}
+
+/** Table section index -> logical KHSection. */
+- (KHSection)logicalSectionFor:(NSInteger)section {
+    NSArray<NSNumber *> *list = [self visibleSections];
+    if (section < 0 || section >= (NSInteger)list.count) return KHSectionCount;
+    return (KHSection)list[(NSUInteger)section].integerValue;
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return KHSectionCount;
+    return (NSInteger)[self visibleSections].count;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    switch ((KHSection)section) {
+    switch ([self logicalSectionFor:section]) {
         case KHSectionMaster:       return 1;
         case KHSectionCore:         return 4;
-        case KHSectionManualToggle: return [KHSettings shared].coreEnabled ? 0 : 1;
-        case KHSectionType:         return [self manualVisible] ? 3 : 0;
-        case KHSectionConnection:   return [self manualVisible] ? 2 : 0;
-        case KHSectionAuth:         return [self manualVisible] ? 2 : 0;
-        case KHSectionStored:       return [self manualVisible]
-                                        ? (NSInteger)[KHSettings shared].profiles.count + 2 : 0;
+        case KHSectionManualToggle: return 1;
+        case KHSectionType:         return 3;
+        case KHSectionConnection:   return 2;
+        case KHSectionAuth:         return 2;
+        case KHSectionStored:       return (NSInteger)[KHSettings shared].profiles.count + 2;
         case KHSectionAdvanced:     return 3;
         case KHSectionDiagnostics:  return 3;
         case KHSectionCount:        return 0;
@@ -723,33 +751,25 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
     return 0;
 }
 
-/** Manual proxy groups show only when the user expanded the standby row and
- *  the built-in core is off (core mode replaces them entirely). */
-- (BOOL)manualVisible {
-    return self.manualExpanded && ![KHSettings shared].coreEnabled;
-}
-
 - (UITableViewCell *)tableView:(UITableView *)tableView
          cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     // The table is tiny (< 20 rows); fresh cells avoid any reuse-state bugs.
-    BOOL needsSubtitle = (indexPath.section == KHSectionCore ||
-                          indexPath.section == KHSectionManualToggle ||
-                          indexPath.section == KHSectionAdvanced ||
-                          indexPath.section == KHSectionDiagnostics);
+    KHSection logical = [self logicalSectionFor:indexPath.section];
+    BOOL needsSubtitle = (logical == KHSectionCore ||
+                          logical == KHSectionManualToggle ||
+                          logical == KHSectionAdvanced ||
+                          logical == KHSectionDiagnostics);
     UITableViewCell *cell = [[UITableViewCell alloc]
                              initWithStyle:needsSubtitle ? UITableViewCellStyleSubtitle
                                                          : UITableViewCellStyleDefault
                              reuseIdentifier:[NSUUID UUID].UUIDString];
-    [self configureCell:cell atIndexPath:indexPath];
+    NSIndexPath *mapped = [NSIndexPath indexPathForRow:indexPath.row inSection:logical];
+    [self configureCell:cell atIndexPath:mapped];
     return cell;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if ((section == KHSectionType || section == KHSectionConnection ||
-         section == KHSectionAuth || section == KHSectionStored) && ![self manualVisible]) {
-        return nil;
-    }
-    switch ((KHSection)section) {
+    switch ([self logicalSectionFor:section]) {
         case KHSectionCore:        return @"内置核心";
         case KHSectionType:        return @"代理类型";
         case KHSectionConnection:  return @"连接信息";
@@ -762,7 +782,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    switch ((KHSection)section) {
+    switch ([self logicalSectionFor:section]) {
         case KHSectionCore:
             return @"打开后，由内嵌的 sing-box 核心接管流量：核心在本机 127.0.0.1 起 mixed(SOCKS5/HTTP) 入口，节点来自订阅，选节点与测速走 Clash API。此时上方「代理类型 / 连接信息」的手动配置不再生效。";
         case KHSectionMaster:
@@ -782,14 +802,15 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     [self syncFieldsToProfile];
     KHSettings *settings = [KHSettings shared];
+    KHSection section = [self logicalSectionFor:indexPath.section];
 
-    if ((KHSection)indexPath.section == KHSectionManualToggle) {
+    if (section == KHSectionManualToggle) {
         self.manualExpanded = !self.manualExpanded;
         [self.tableView reloadData];
         return;
     }
 
-    if ((KHSection)indexPath.section == KHSectionCore) {
+    if (section == KHSectionCore) {
         if (indexPath.row == 1) {
             [self promptCoreSubscriptionURL];
         } else if (indexPath.row == 2) {
@@ -801,14 +822,14 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
         return;
     }
 
-    if ((KHSection)indexPath.section == KHSectionType) {
+    if (section == KHSectionType) {
         settings.activeProfile.type = (KHProxyType)indexPath.row;
         [settings publish];
         [self refreshStatuses];
         return;
     }
 
-    if ((KHSection)indexPath.section == KHSectionStored) {
+    if (section == KHSectionStored) {
         NSInteger count = (NSInteger)settings.profiles.count;
         NSInteger addRow = 0;
         NSInteger shareRow = count + 1;
@@ -829,7 +850,7 @@ static void KHSafePresentActionSheet(UIViewController *presenter,
         return;
     }
 
-    if ((KHSection)indexPath.section == KHSectionDiagnostics) {
+    if (section == KHSectionDiagnostics) {
         if (indexPath.row == 1) {
             [UIPasteboard generalPasteboard].string = KHLogDiagnosticsReport();
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"已复制"
