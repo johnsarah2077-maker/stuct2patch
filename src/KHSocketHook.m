@@ -501,6 +501,28 @@ static void kh_breaker_record(BOOL success) {
 
 #pragma mark - connect() replacement
 
+/** YES when `address` (a return address) lives in Keyhole.dylib itself. The
+ *  embedded Go core (sing-box) calls connect() from code compiled INTO this
+ *  dylib; those connections must never be re-hooked. Without this check the
+ *  core's own dial to the node server would be sent to 127.0.0.1:10808 (our
+ *  own mixed inbound) -> core dials again -> hooked again -> infinite loop.
+ *  Each iteration blocks a Go thread in the SOCKS5 handshake, so the Go
+ *  runtime keeps spawning OS threads until pthread_create fails and
+ *  _cgo_sys_thread_start aborts the process (observed: 1024 threads). */
+static int kh_address_in_own_image(void *address) {
+    if (!address) return 0;
+    Dl_info info;
+    if (!dladdr(address, &info) || !info.dli_fbase) return 0;
+    static void *ownBase = NULL;
+    if (!ownBase) {
+        Dl_info self;
+        if (dladdr((const void *)&kh_address_in_own_image, &self)) {
+            ownBase = self.dli_fbase;
+        }
+    }
+    return ownBase && info.dli_fbase == ownBase;
+}
+
 static int kh_connect(int fd, const struct sockaddr *addr, socklen_t length) {
     if (!kh_orig_connect) { errno = EIO; return -1; }
 
@@ -509,7 +531,10 @@ static int kh_connect(int fd, const struct sockaddr *addr, socklen_t length) {
     // separately further down: QUIC blocking must NOT depend on it, otherwise
     // the default-on "阻断 QUIC" switch is a silent no-op for every user who
     // leaves the experimental low-level redirection off (the common case).
-    if (kh_bypass || !cfg.enabled || !addr) {
+    // `kh_address_in_own_image` keeps the embedded Go core's own outbound
+    // connects out of the hook (no self-loop through our own SOCKS inbound).
+    if (kh_bypass || !cfg.enabled || !addr ||
+        kh_address_in_own_image(__builtin_return_address(0))) {
         return kh_orig_connect(fd, addr, length);
     }
 
