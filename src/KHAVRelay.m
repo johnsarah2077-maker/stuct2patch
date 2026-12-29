@@ -424,7 +424,56 @@ static void KHAVLogDownloadURLAsset(id asset, NSString *where) {
                                                      options:options];
 }
 
+/* iOS 27 lists a fourth entry point (assetDownloadTaskWithConfiguration:) that
+ * takes an AVAssetDownloadConfiguration created from an AVURLAsset. Log the
+ * configuration and whatever asset it holds (KVC: not a public property). */
+- (id)khav_assetDownloadTaskWithConfiguration:(id)configuration {
+    @try {
+        id asset = nil;
+        if ([configuration respondsToSelector:NSSelectorFromString(@"asset")]) {
+            asset = ((id (*)(id, SEL))objc_msgSend)(configuration, NSSelectorFromString(@"asset"));
+        }
+        if (!asset) {
+            @try { asset = [configuration valueForKey:@"asset"]; } @catch (NSException *e) {}
+        }
+        if (asset) {
+            KHAVLogDownloadURLAsset(asset, @"assetDownloadTaskWithConfiguration");
+        } else {
+            KHLogWrite(KHLogLevelInfo, @"video", @"assetDownloadTaskWithConfiguration class=%@ (asset 取不到)",
+                       NSStringFromClass([configuration class]) ?: @"?");
+        }
+    } @catch (NSException *e) {}
+    return [self khav_assetDownloadTaskWithConfiguration:configuration];
+}
+
 @end
+
+@implementation AVAssetDownloadConfiguration (KHAVRelayObserve)
+
++ (instancetype)khav_dlConfigWithAsset:(id)asset title:(id)title {
+    @try { KHAVLogDownloadURLAsset(asset, @"AVAssetDownloadConfiguration(asset)"); } @catch (NSException *e) {}
+    return [self khav_dlConfigWithAsset:asset title:title];
+}
+
+@end
+
+/* iOS 17+ renders sample buffers through AVSampleBufferDisplayLayer's
+ * sampleBufferRenderer (AVSampleBufferVideoRenderer); the layer's own
+ * -enqueueSampleBuffer: is no longer the entry point. AVSampleBufferVideoRenderer
+ * only exists on iOS 17+, so it is hooked by runtime lookup instead of a
+ * category (a category would be a hard class reference and break dlopen on
+ * older systems). */
+static IMP kh_orig_sbvr_enqueue = NULL;
+
+static void kh_sbvr_enqueue(id self, SEL _cmd, CMSampleBufferRef sampleBuffer) {
+    static int32_t sFrames = 0;
+    int32_t n = __sync_add_and_fetch(&sFrames, 1);
+    KHLogThrottled(@"sbvr-enqueue", 3.0, KHLogLevelInfo, @"video",
+                   @"AVSampleBufferVideoRenderer enqueueSampleBuffer 第 %d 帧 (%p)", n, (void *)sampleBuffer);
+    if (kh_orig_sbvr_enqueue) {
+        ((void (*)(id, SEL, CMSampleBufferRef))kh_orig_sbvr_enqueue)(self, _cmd, sampleBuffer);
+    }
+}
 
 #pragma mark - Why AVPlayerItem / AVPlayer are no longer hooked
 
@@ -632,6 +681,31 @@ static void KHAVInstallWithRetry(int attempt) {
                 KHAVSwizzle(dlSession,
                              NSSelectorFromString(@"aggregateAssetDownloadTaskWithURLAsset:mediaSelections:assetTitle:assetArtworkData:options:"),
                              @selector(khav_aggregateAssetDownloadTaskWithURLAsset:mediaSelections:assetTitle:assetArtworkData:options:), NO);
+                KHAVSwizzle(dlSession,
+                             NSSelectorFromString(@"assetDownloadTaskWithConfiguration:"),
+                             @selector(khav_assetDownloadTaskWithConfiguration:), NO);
+            }
+
+            Class dlConfig = objc_getClass("AVAssetDownloadConfiguration");
+            if (dlConfig) {
+                KHAVSwizzle(dlConfig, NSSelectorFromString(@"downloadConfigurationWithAsset:title:"),
+                             @selector(khav_dlConfigWithAsset:title:), YES);
+            }
+
+            Class sbvr = objc_getClass("AVSampleBufferVideoRenderer");
+            if (sbvr) {
+                KHLogWrite(KHLogLevelInfo, @"video", @"AVSampleBufferVideoRenderer 入口: %@",
+                            KHAVMethodListDescription(sbvr, @[@"enqueue", @"flush", @"init"]));
+                Method enqueue = class_getInstanceMethod(sbvr, NSSelectorFromString(@"enqueueSampleBuffer:"));
+                if (enqueue) {
+                    kh_orig_sbvr_enqueue = method_getImplementation(enqueue);
+                    method_setImplementation(enqueue, (IMP)kh_sbvr_enqueue);
+                }
+            }
+            Class sbdlCls = objc_getClass("AVSampleBufferDisplayLayer");
+            if (sbdlCls) {
+                KHLogWrite(KHLogLevelInfo, @"video", @"AVSampleBufferDisplayLayer 入口: %@",
+                            KHAVMethodListDescription(sbdlCls, @[@"enqueue", @"sampleBufferRenderer", @"flush"]));
             }
 
             KHLogWrite(KHLogLevelInfo, @"video", @"AVPlayerItem 入口: %@",
