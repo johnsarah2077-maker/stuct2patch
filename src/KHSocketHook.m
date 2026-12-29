@@ -647,6 +647,344 @@ static int kh_address_in_own_image(void *address) {
     return ownBase && info.dli_fbase == ownBase;
 }
 
+#pragma mark - Async relay: connect() returns at once, SOCKS runs in the background
+
+/* A VPN hands packets to a tunnel device and the kernel completes the TCP
+ * handshake on its own, so connect() never waits. Our hook has to speak SOCKS
+ * itself, and doing that inline made every new connection block the caller
+ * for one node round trip (250-380 ms). YouTube opens a dozen speculative
+ * connections while a short starts, so its network thread spent most of its
+ * time parked in connect() and the video starved after ~1 s.
+ *
+ * This is the in-process equivalent of a tunnel device: connect() is pointed
+ * at a loopback listener and returns immediately; a relay thread does the
+ * SOCKS handshake with the real destination and copies bytes both ways. */
+
+#define KH_RELAY_MAX_JOBS 256
+
+typedef struct kh_relay_job {
+    int used;
+    int localPort;
+    int family;
+    int port;
+    socklen_t dstLen;
+    struct sockaddr_storage dst;
+    char host[256];
+} kh_relay_job;
+
+typedef struct kh_relay_conn {
+    kh_relay_job job;
+    int client;
+} kh_relay_conn;
+
+static kh_relay_job g_relayJobs[KH_RELAY_MAX_JOBS];
+static pthread_mutex_t g_relayLock = PTHREAD_MUTEX_INITIALIZER;
+static int g_relayListen4 = -1;
+static int g_relayListen6 = -1;
+static int g_relayPort4 = 0;
+static int g_relayPort6 = 0;
+static dispatch_once_t g_relayOnce;
+
+static int kh_relay_make_listener(int family, int *outPort) {
+    int fd = socket(family, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    if (family == AF_INET6) {
+        int on = 1;
+        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof(on));
+        struct sockaddr_in6 a;
+        memset(&a, 0, sizeof(a));
+        a.sin6_len = sizeof(a);
+        a.sin6_family = AF_INET6;
+        a.sin6_addr = in6addr_loopback;
+        a.sin6_port = 0;
+        if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { close(fd); return -1; }
+        socklen_t l = sizeof(a);
+        if (getsockname(fd, (struct sockaddr *)&a, &l) == 0) *outPort = ntohs(a.sin6_port);
+    } else {
+        struct sockaddr_in a;
+        memset(&a, 0, sizeof(a));
+        a.sin_len = sizeof(a);
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a.sin_port = 0;
+        if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { close(fd); return -1; }
+        socklen_t l = sizeof(a);
+        if (getsockname(fd, (struct sockaddr *)&a, &l) == 0) *outPort = ntohs(a.sin_port);
+    }
+    if (listen(fd, 128) != 0) { close(fd); return -1; }
+    return fd;
+}
+
+static int kh_relay_write_all(int fd, const char *p, size_t n) {
+    while (n > 0) {
+        ssize_t w = write(fd, p, n);
+        if (w > 0) { p += w; n -= (size_t)w; continue; }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            struct pollfd pf = { fd, POLLOUT, 0 };
+            if (poll(&pf, 1, 60000) <= 0) return -1;
+            continue;
+        }
+        return -1;
+    }
+    return 0;
+}
+
+static void kh_relay_pump(int a, int b) {
+    char buf[65536];
+    int aOpen = 1, bOpen = 1;
+    while (aOpen || bOpen) {
+        struct pollfd p[2];
+        int nfds = 0, ia = -1, ib = -1;
+        if (aOpen) { p[nfds].fd = a; p[nfds].events = POLLIN; p[nfds].revents = 0; ia = nfds++; }
+        if (bOpen) { p[nfds].fd = b; p[nfds].events = POLLIN; p[nfds].revents = 0; ib = nfds++; }
+        int n = poll(p, (nfds_t)nfds, 120000);
+        if (n < 0) { if (errno == EINTR) continue; break; }
+        if (n == 0) continue;
+        if (ia >= 0 && (p[ia].revents & (POLLIN | POLLHUP | POLLERR))) {
+            ssize_t r = read(a, buf, sizeof(buf));
+            if (r > 0) { if (kh_relay_write_all(b, buf, (size_t)r) != 0) break; }
+            else if (r == 0) { aOpen = 0; shutdown(b, SHUT_WR); }
+            else if (errno != EINTR && errno != EAGAIN) break;
+        }
+        if (ib >= 0 && (p[ib].revents & (POLLIN | POLLHUP | POLLERR))) {
+            ssize_t r = read(b, buf, sizeof(buf));
+            if (r > 0) { if (kh_relay_write_all(a, buf, (size_t)r) != 0) break; }
+            else if (r == 0) { bOpen = 0; shutdown(a, SHUT_WR); }
+            else if (errno != EINTR && errno != EAGAIN) break;
+        }
+    }
+}
+
+static void *kh_relay_connection_thread(void *argp) {
+    kh_relay_conn *conn = (kh_relay_conn *)argp;
+    int client = conn->client;
+    kh_relay_job job = conn->job;
+    free(conn);
+
+    @autoreleasepool {
+        KHRuntimeConfig *cfg = [KHRuntimeConfig current];
+        NSString *hostname = job.host[0] ? [NSString stringWithUTF8String:job.host] : nil;
+        NSString *target = hostname.length
+            ? [NSString stringWithFormat:@"%@:%d", hostname, job.port]
+            : [NSString stringWithFormat:@"%@:%d",
+               kh_ip_string((const struct sockaddr *)&job.dst) ?: @"?", job.port];
+
+        struct sockaddr_storage proxy;
+        socklen_t proxyLen = 0;
+        int up = -1;
+        NSString *failure = nil;
+        double start = KHMonotonicSeconds();
+
+        if (!cfg.enabled || !cfg.proxyValid) {
+            failure = @"代理已关闭";
+        } else if (!kh_resolve_proxy(cfg.host, cfg.port, &proxy, &proxyLen)) {
+            failure = @"无法解析代理地址";
+        } else {
+            up = socket(AF_INET, SOCK_STREAM, 0);
+            if (up < 0) {
+                failure = @"无法创建上游 socket";
+            } else {
+                int flags = fcntl(up, F_GETFL, 0);
+                fcntl(up, F_SETFL, flags | O_NONBLOCK);
+                double deadline = start + kHandshakeTimeout;
+                int rc = kh_orig_connect(up, (const struct sockaddr *)&proxy, proxyLen);
+                if (rc != 0 && errno != EINPROGRESS) {
+                    failure = [NSString stringWithFormat:@"连接代理失败 errno=%d", errno];
+                } else if (rc != 0 && kh_wait_fd(up, POLLOUT, deadline) != 0) {
+                    failure = @"连接代理超时";
+                } else if (rc != 0) {
+                    int soError = 0;
+                    socklen_t elen = sizeof(soError);
+                    if (getsockopt(up, SOL_SOCKET, SO_ERROR, &soError, &elen) != 0 || soError != 0) {
+                        failure = [NSString stringWithFormat:@"代理 TCP 连接错误 %d", soError];
+                    }
+                }
+                if (!failure) {
+                    NSString *handshakeError = nil;
+                    if (kh_handshake(up, (const struct sockaddr *)&job.dst, hostname, cfg,
+                                      deadline, &handshakeError) != 0) {
+                        failure = handshakeError ?: @"代理握手失败";
+                    }
+                }
+                fcntl(up, F_SETFL, flags);   // back to blocking for the pump
+            }
+        }
+
+        double elapsedMs = (KHMonotonicSeconds() - start) * 1000.0;
+        if (failure) {
+            KHLogRecordConnection(target, YES, NO, elapsedMs, failure);
+            KHLogThrottled([NSString stringWithFormat:@"fail-%@", target], 5.0,
+                            KHLogLevelWarning, @"net",
+                            @"代理失败 %@ → %@ (%.0fms)", target, failure, elapsedMs);
+            kh_breaker_record(NO);
+            if (up >= 0) close(up);
+            close(client);
+            return NULL;
+        }
+
+        kh_track_connection(up, target);
+        KHLogRecordConnection(target, YES, YES, elapsedMs, nil);
+        KHLogThrottled([NSString stringWithFormat:@"ok-%@", hostname.length ? hostname : target], 5.0,
+                        KHLogLevelInfo, @"net",
+                        @"已代理 %@ 经 %@:%ld (%@, %.0fms)", target, cfg.host, (long)cfg.port,
+                        hostname.length ? @"域名" : @"IP", elapsedMs);
+        kh_breaker_record(YES);
+
+        kh_relay_pump(client, up);
+        close(client);
+        close(up);
+    }
+    return NULL;
+}
+
+static void *kh_relay_accept_thread(void *arg) {
+    long packed = (long)arg;
+    int listenFd = (int)(packed & 0xffff);
+    int family = (int)(packed >> 16);
+    for (;;) {
+        int c = accept(listenFd, NULL, NULL);
+        if (c < 0) {
+            if (errno == EINTR) continue;
+            usleep(50 * 1000);
+            continue;
+        }
+        struct sockaddr_storage peer;
+        socklen_t pl = sizeof(peer);
+        if (getpeername(c, (struct sockaddr *)&peer, &pl) != 0) { close(c); continue; }
+        int lport = kh_port((const struct sockaddr *)&peer);
+
+        kh_relay_job job;
+        BOOL found = NO;
+        for (int attempt = 0; attempt < 300 && !found; attempt++) {
+            pthread_mutex_lock(&g_relayLock);
+            for (int i = 0; i < KH_RELAY_MAX_JOBS; i++) {
+                if (g_relayJobs[i].used && g_relayJobs[i].family == family &&
+                    g_relayJobs[i].localPort == lport) {
+                    job = g_relayJobs[i];
+                    g_relayJobs[i].used = 0;
+                    found = YES;
+                    break;
+                }
+            }
+            pthread_mutex_unlock(&g_relayLock);
+            if (!found) usleep(1000);
+        }
+        if (!found) { close(c); continue; }
+
+        kh_relay_conn *conn = (kh_relay_conn *)malloc(sizeof(kh_relay_conn));
+        if (!conn) { close(c); continue; }
+        conn->job = job;
+        conn->client = c;
+        pthread_t t;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&t, &attr, kh_relay_connection_thread, conn) != 0) {
+            free(conn);
+            close(c);
+        }
+        pthread_attr_destroy(&attr);
+    }
+    return NULL;
+}
+
+static void kh_relay_ensure_started(void) {
+    dispatch_once(&g_relayOnce, ^{
+        g_relayListen4 = kh_relay_make_listener(AF_INET, &g_relayPort4);
+        if (g_relayListen4 >= 0) {
+            pthread_t t;
+            pthread_attr_t a;
+            pthread_attr_init(&a);
+            pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+            pthread_create(&t, &a, kh_relay_accept_thread,
+                            (void *)(long)((AF_INET << 16) | (g_relayListen4 & 0xffff)));
+            pthread_attr_destroy(&a);
+        }
+        g_relayListen6 = kh_relay_make_listener(AF_INET6, &g_relayPort6);
+        if (g_relayListen6 >= 0) {
+            pthread_t t;
+            pthread_attr_t a;
+            pthread_attr_init(&a);
+            pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+            pthread_create(&t, &a, kh_relay_accept_thread,
+                            (void *)(long)((AF_INET6 << 16) | (g_relayListen6 & 0xffff)));
+            pthread_attr_destroy(&a);
+        }
+    });
+}
+
+/** Point `fd` at our loopback relay and return YES. The matching relay thread
+ *  finds the job by the socket's local port (which becomes the relay's peer
+ *  port) and does the real work. */
+static BOOL kh_relay_begin(int fd, NSString *hostname, const struct sockaddr *addr,
+                            socklen_t length, int port) {
+    kh_relay_ensure_started();
+    int relayPort = (addr->sa_family == AF_INET6) ? g_relayPort6 : g_relayPort4;
+    if (relayPort <= 0) return NO;
+
+    int slot = -1;
+    pthread_mutex_lock(&g_relayLock);
+    for (int i = 0; i < KH_RELAY_MAX_JOBS; i++) {
+        if (!g_relayJobs[i].used) { slot = i; break; }
+    }
+    if (slot >= 0) {
+        kh_relay_job *j = &g_relayJobs[slot];
+        memset(j, 0, sizeof(*j));
+        j->used = 1;
+        j->family = addr->sa_family;
+        j->port = port;
+        j->dstLen = (length <= (socklen_t)sizeof(j->dst)) ? length : (socklen_t)sizeof(j->dst);
+        memcpy(&j->dst, addr, j->dstLen);
+        if (hostname.length) {
+            const char *h = hostname.UTF8String;
+            if (h) strncpy(j->host, h, sizeof(j->host) - 1);
+        }
+    }
+    pthread_mutex_unlock(&g_relayLock);
+    if (slot < 0) return NO;
+
+    struct sockaddr_storage local;
+    socklen_t localLen = 0;
+    memset(&local, 0, sizeof(local));
+    if (addr->sa_family == AF_INET6) {
+        struct sockaddr_in6 *a6 = (struct sockaddr_in6 *)&local;
+        a6->sin6_len = sizeof(*a6);
+        a6->sin6_family = AF_INET6;
+        a6->sin6_addr = in6addr_loopback;
+        a6->sin6_port = htons((uint16_t)relayPort);
+        localLen = sizeof(*a6);
+    } else {
+        struct sockaddr_in *a4 = (struct sockaddr_in *)&local;
+        a4->sin_len = sizeof(*a4);
+        a4->sin_family = AF_INET;
+        a4->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a4->sin_port = htons((uint16_t)relayPort);
+        localLen = sizeof(*a4);
+    }
+
+    int rc = kh_orig_connect(fd, (const struct sockaddr *)&local, localLen);
+    if (rc != 0) {
+        KHLogThrottled(@"relay-connect-fail", 5.0, KHLogLevelWarning, @"net",
+                        @"连接本地中继失败 errno=%d，回退同步代理", errno);
+        pthread_mutex_lock(&g_relayLock);
+        g_relayJobs[slot].used = 0;
+        pthread_mutex_unlock(&g_relayLock);
+        return NO;
+    }
+
+    struct sockaddr_storage me;
+    socklen_t meLen = sizeof(me);
+    int myPort = 0;
+    if (getsockname(fd, (struct sockaddr *)&me, &meLen) == 0) {
+        myPort = kh_port((const struct sockaddr *)&me);
+    }
+    pthread_mutex_lock(&g_relayLock);
+    g_relayJobs[slot].localPort = myPort;
+    pthread_mutex_unlock(&g_relayLock);
+    return YES;
+}
+
 static int kh_connect(int fd, const struct sockaddr *addr, socklen_t length) {
     if (!kh_orig_connect) { errno = EIO; return -1; }
 
@@ -738,6 +1076,14 @@ static int kh_connect(int fd, const struct sockaddr *addr, socklen_t length) {
     NSString *target = hostname.length
         ? [NSString stringWithFormat:@"%@:%d", hostname, destinationPort]
         : [NSString stringWithFormat:@"%@:%d", kh_ip_string(addr) ?: @"?", destinationPort];
+
+    // Fast path: hand the connection to the in-process relay. connect() then
+    // only reaches 127.0.0.1 and returns immediately; the SOCKS handshake (one
+    // round trip through the node) happens on a background thread. The old
+    // blocking path below stays as a fallback if the relay cannot be used.
+    if (kh_relay_begin(fd, hostname, addr, length, destinationPort)) {
+        return 0;
+    }
 
     // Handshakes must never block for the kernel's default TCP timeout
     // (which can be ~75s). If we cannot make the fd non-blocking, bail out
