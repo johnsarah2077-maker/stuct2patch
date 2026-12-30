@@ -53,6 +53,9 @@ FOUNDATION_EXPORT NSString *KHNameForProxyType(KHProxyType type);
 @property (nonatomic, assign) BOOL coreEnabled;
 @property (nonatomic, copy) NSString *coreSubscriptionURL;
 @property (nonatomic, copy) NSString *coreNodesJSON;
+/** Hand-imported local nodes (paste a share link). Stored apart from the
+ *  subscription list so refreshing the subscription never touches them. */
+@property (nonatomic, copy) NSString *coreLocalNodesJSON;
 @property (nonatomic, copy) NSString *coreSelected;
 
 @property (nonatomic, readonly, nullable) KHProxyProfile *activeProfile;

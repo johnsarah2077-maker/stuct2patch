@@ -82,16 +82,66 @@ NSString * const KHCoreSelectorName = @"proxy";
     return hex;
 }
 
+/** Subscription nodes followed by the locally imported ones, with names made
+ *  unique. Local nodes live in their own setting so a subscription refresh
+ *  never overwrites them. */
+- (NSString *)mergedNodesJSON {
+    KHSettings *s = [KHSettings shared];
+    NSString *sub = s.coreNodesJSON ?: @"";
+    NSString *local = s.coreLocalNodesJSON ?: @"";
+    if (!local.length) return sub;
+
+    NSMutableArray *out = [NSMutableArray array];
+    NSMutableSet<NSString *> *used = [NSMutableSet set];
+    for (NSString *json in @[sub, local]) {
+        if (!json.length) continue;
+        NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+        id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        if (![parsed isKindOfClass:[NSArray class]]) continue;
+        for (id item in (NSArray *)parsed) {
+            if (![item isKindOfClass:[NSDictionary class]]) continue;
+            NSMutableDictionary *dict = [(NSDictionary *)item mutableCopy];
+            NSString *name = [dict[@"name"] isKindOfClass:[NSString class]] ? dict[@"name"] : @"";
+            if (!name.length) name = @"node";
+            NSString *unique = name;
+            NSInteger n = 2;
+            while ([used containsObject:unique]) {
+                unique = [NSString stringWithFormat:@"%@ (%ld)", name, (long)n++];
+            }
+            [used addObject:unique];
+            dict[@"name"] = unique;
+            [out addObject:dict];
+        }
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:out options:0 error:NULL];
+    return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : sub;
+}
+
 - (NSArray<KHCoreNode *> *)nodes {
-    NSString *json = [KHSettings shared].coreNodesJSON ?: @"";
+    NSString *json = [self mergedNodesJSON] ?: @"";
     if (_loadedNodesJSON == nil || ![_loadedNodesJSON isEqualToString:json]) {
         [self reloadNodes];
     }
     return _nodes;
 }
 
+- (NSArray<KHCoreNode *> *)localNodes {
+    NSArray<KHCoreNode *> *all = self.nodes;
+    if (!all.count) return @[];
+    // merged list = subscription entries followed by local ones
+    NSUInteger subCount = 0;
+    NSString *sub = [KHSettings shared].coreNodesJSON ?: @"";
+    if (sub.length) {
+        NSData *d = [sub dataUsingEncoding:NSUTF8StringEncoding];
+        id p = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
+        if ([p isKindOfClass:[NSArray class]]) subCount = [(NSArray *)p count];
+    }
+    if (subCount >= all.count) return @[];
+    return [all subarrayWithRange:NSMakeRange(subCount, all.count - subCount)];
+}
+
 - (void)reloadNodes {
-    NSString *json = [KHSettings shared].coreNodesJSON ?: @"";
+    NSString *json = [self mergedNodesJSON] ?: @"";
     _loadedNodesJSON = [json copy];
     if (!json.length) {
         self.nodes = @[];
@@ -190,7 +240,7 @@ static NSString *KHURLEncode(NSString *value) {
         KHSettings *settings = [KHSettings shared];
         NSString *selected = self.selectedNode ?: @"";
         NSError *error = nil;
-        NSString *config = KeyholecoreBuildConfig(settings.coreNodesJSON ?: @"",
+        NSString *config = KeyholecoreBuildConfig([self mergedNodesJSON] ?: @"",
                                                    selected,
                                                    (int32_t)self.socksPort,
                                                    (int32_t)self.clashPort,
@@ -415,6 +465,85 @@ static NSString *KHURLEncode(NSString *value) {
             completion([self errorWithMessage:@"此构建未包含内置核心（KH_WITH_CORE）"], 0);
         });
     }
+#endif
+}
+
+#pragma mark - 本地节点 (hand-imported share links)
+
+- (void)importLocalNodesText:(NSString *)text
+                  completion:(void (^ _Nullable)(NSError * _Nullable error,
+                                                 NSUInteger added,
+                                                 NSUInteger total))completion {
+#if KH_WITH_CORE
+    dispatch_async(_queue, ^{
+        NSError *error = nil;
+        NSString *json = KeyholecoreParseSubscription(text ?: @"", &error);
+        if (!json.length) {
+            [self reportError:(error ?: [self errorWithMessage:@"节点链接解析失败"]) to:^(NSError *e) {
+                if (completion) completion(e, 0, 0);
+            }];
+            return;
+        }
+        NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+        id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        if (![parsed isKindOfClass:[NSArray class]] || [(NSArray *)parsed count] == 0) {
+            [self reportError:[self errorWithMessage:@"没有解析到可用节点"] to:^(NSError *e) {
+                if (completion) completion(e, 0, 0);
+            }];
+            return;
+        }
+        NSArray *incoming = (NSArray *)parsed;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            KHSettings *settings = [KHSettings shared];
+            NSMutableArray *local = [NSMutableArray array];
+            if (settings.coreLocalNodesJSON.length) {
+                NSData *ed = [settings.coreLocalNodesJSON dataUsingEncoding:NSUTF8StringEncoding];
+                id ep = ed ? [NSJSONSerialization JSONObjectWithData:ed options:0 error:NULL] : nil;
+                if ([ep isKindOfClass:[NSArray class]]) {
+                    [local addObjectsFromArray:(NSArray *)ep];
+                }
+            }
+            NSUInteger before = local.count;
+            for (id item in incoming) {
+                if ([item isKindOfClass:[NSDictionary class]]) [local addObject:item];
+            }
+            NSUInteger added = local.count - before;
+            NSData *outData = [NSJSONSerialization dataWithJSONObject:local options:0 error:NULL];
+            if (outData) {
+                settings.coreLocalNodesJSON = [[NSString alloc] initWithData:outData
+                                                                   encoding:NSUTF8StringEncoding];
+            }
+            [settings save];
+            [self reloadNodes];
+            KHLogWrite(KHLogLevelInfo, @"core", @"本地节点导入: 新增 %lu，共 %lu",
+                        (unsigned long)added, (unsigned long)local.count);
+            if (settings.coreEnabled) {
+                [self reloadWithCompletion:^(NSError * _Nullable reloadError) {
+                    if (completion) completion(reloadError, added, local.count);
+                }];
+            } else if (completion) {
+                completion(nil, added, local.count);
+            }
+        });
+    });
+#else
+    if (completion) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion([self errorWithMessage:@"此构建未包含内置核心（KH_WITH_CORE）"], 0, 0);
+        });
+    }
+#endif
+}
+
+- (void)clearLocalNodes {
+#if KH_WITH_CORE
+    dispatch_async(dispatch_get_main_queue(), ^{
+        KHSettings *settings = [KHSettings shared];
+        settings.coreLocalNodesJSON = @"";
+        [settings save];
+        [self reloadNodes];
+        if (settings.coreEnabled) [self reloadWithCompletion:nil];
+    });
 #endif
 }
 

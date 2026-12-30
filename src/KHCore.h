@@ -45,6 +45,8 @@ FOUNDATION_EXPORT NSString * const KHCoreSelectorName;      // "proxy"
 @property (nonatomic, readonly) NSInteger socksPort;
 @property (nonatomic, readonly) NSInteger clashPort;
 @property (nonatomic, copy, readonly) NSArray<KHCoreNode *> *nodes;
+/** Only the hand-imported (本地节点) entries. */
+@property (nonatomic, copy, readonly) NSArray<KHCoreNode *> *localNodes;
 @property (nonatomic, copy, readonly, nullable) NSString *selectedNode;
 
 /** Starts the core if coreEnabled && nodes exist and it is not running yet. */
@@ -69,6 +71,17 @@ FOUNDATION_EXPORT NSString * const KHCoreSelectorName;      // "proxy"
 - (void)importSubscriptionText:(NSString *)text
                     completion:(void (^ _Nullable)(NSError * _Nullable error,
                                                     NSUInteger count))completion;
+
+/** Import one or more share links (vless://…, ss://…, one per line) as
+ *  "本地节点". They are stored separately from the subscription list, so
+ *  refreshing the subscription leaves them alone. */
+- (void)importLocalNodesText:(NSString *)text
+                  completion:(void (^ _Nullable)(NSError * _Nullable error,
+                                                 NSUInteger added,
+                                                 NSUInteger total))completion;
+
+/** Remove every local node. */
+- (void)clearLocalNodes;
 
 /** Switch the selector to the given node (Clash API PUT). Persisted. */
 - (void)selectNode:(NSString *)name

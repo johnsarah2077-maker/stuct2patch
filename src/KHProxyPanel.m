@@ -364,6 +364,83 @@ static void KHSaveNodeDelays(NSDictionary<NSString *, NSNumber *> *delays) {
 
 @end
 
+#pragma mark - 本地节点页面
+
+/** Same screen as the subscription node list (测速 / 按延迟排序 / ✓ 当前), but
+ *  lists only the hand-imported nodes and adds a ＋ button that pastes a
+ *  share link. Stored separately from the subscription. */
+@interface KHLocalNodesViewController : KHNodeListViewController
+@end
+
+@implementation KHLocalNodesViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"本地节点";
+    UIBarButtonItem *add = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemAdd
+                             target:self
+                             action:@selector(addLocalNode)];
+    UIBarButtonItem *measure = self.navigationItem.rightBarButtonItem;
+    if (measure) {
+        self.navigationItem.rightBarButtonItems = @[add, measure];   // ＋ 在最右，测速在它左边
+    } else {
+        self.navigationItem.rightBarButtonItem = add;
+    }
+}
+
+- (NSArray<KHCoreNode *> *)nodes {
+    return [KHCore shared].localNodes;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    KHCore *core = [KHCore shared];
+    if (!core.available) return @"此构建未包含内置核心（KH_WITH_CORE）。";
+    if (!core.running) return @"核心未运行：打开「内置核心」开关后节点才可用。";
+    if (core.localNodes.count == 0) return @"还没有本地节点：点右上角 ＋，粘贴节点分享链接。";
+    return [NSString stringWithFormat:@"本地节点与订阅分开保存，更新订阅不会动它们。点节点切换（✓ = 当前）。当前：%@",
+            core.selectedNode ?: @"-"];
+}
+
+- (void)addLocalNode {
+    UIAlertController *alert =
+        [UIAlertController alertControllerWithTitle:@"导入本地节点"
+                                            message:@"粘贴节点分享链接（一行一条），与订阅分开保存"
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"vless:// / vmess:// / trojan:// / ss:// / hy2:// …";
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"导入" style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *action) {
+        NSString *text = alert.textFields.firstObject.text ?: @"";
+        if (!text.length) return;
+        [[KHCore shared] importLocalNodesText:text
+                                   completion:^(NSError * _Nullable error,
+                                                NSUInteger added, NSUInteger total) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self.tableView reloadData];
+                UIAlertController *result = [UIAlertController
+                    alertControllerWithTitle:(error ? @"导入失败" : @"已导入")
+                                     message:(error ? (error.localizedDescription ?: @"未知错误")
+                                                    : [NSString stringWithFormat:@"新增 %lu 个本地节点（本地共 %lu 个）",
+                                                       (unsigned long)added, (unsigned long)total])
+                              preferredStyle:UIAlertControllerStyleAlert];
+                [result addAction:[UIAlertAction actionWithTitle:@"好"
+                                                            style:UIAlertActionStyleDefault
+                                                          handler:nil]];
+                [self presentViewController:result animated:YES completion:nil];
+            });
+        }];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+@end
+
 #pragma mark - Panel view controller
 
 @interface KHProxyPanelViewController : UIViewController
@@ -616,6 +693,15 @@ static void KHSaveNodeDelays(NSDictionary<NSString *, NSNumber *> *delays) {
                     ? [NSString stringWithFormat:@"%lu 个节点", (unsigned long)core.nodes.count]
                     : @"尚未导入";
                 cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            } else if (indexPath.row == 3) {
+                cell.textLabel.text = @"本地节点";
+                cell.textLabel.textColor = [UIColor systemBlueColor];
+                NSUInteger localCount = [self localNodeCount];
+                cell.detailTextLabel.text = localCount > 0
+                    ? [NSString stringWithFormat:@"%lu 个本地节点（与订阅分开）", (unsigned long)localCount]
+                    : @"尚未导入";
+                cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+                cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             } else {
                 cell.textLabel.text = @"节点";
                 cell.detailTextLabel.text = core.selectedNode.length
@@ -788,7 +874,7 @@ static void KHSaveNodeDelays(NSDictionary<NSString *, NSNumber *> *delays) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch ([self logicalSectionFor:section]) {
         case KHSectionMaster:       return 1;
-        case KHSectionCore:         return 4;
+        case KHSectionCore:         return 5;
         case KHSectionManualToggle: return 1;
         case KHSectionType:         return 3;
         case KHSectionConnection:   return 2;
@@ -865,6 +951,9 @@ static void KHSaveNodeDelays(NSDictionary<NSString *, NSNumber *> *delays) {
         } else if (indexPath.row == 2) {
             [self refreshCoreSubscription];
         } else if (indexPath.row == 3) {
+            KHLocalNodesViewController *vc = [[KHLocalNodesViewController alloc] init];
+            [self.navigationController pushViewController:vc animated:YES];
+        } else if (indexPath.row == 4) {
             KHNodeListViewController *vc = [[KHNodeListViewController alloc] init];
             [self.navigationController pushViewController:vc animated:YES];
         }
@@ -1012,6 +1101,14 @@ static void KHSaveNodeDelays(NSDictionary<NSString *, NSNumber *> *delays) {
         if (settings.coreSubscriptionURL.length) [self refreshCoreSubscription];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (NSUInteger)localNodeCount {
+    NSString *json = [KHSettings shared].coreLocalNodesJSON ?: @"";
+    if (!json.length) return 0;
+    NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+    id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+    return [parsed isKindOfClass:[NSArray class]] ? [(NSArray *)parsed count] : 0;
 }
 
 - (void)refreshCoreSubscription {

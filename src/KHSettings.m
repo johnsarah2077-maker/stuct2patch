@@ -100,6 +100,7 @@ static NSString * const kActive   = @"KH.activeIndex";
 static NSString * const kCoreEnabled  = @"KH.coreEnabled";
 static NSString * const kCoreSubURL   = @"KH.coreSubscriptionURL";
 static NSString * const kCoreNodes    = @"KH.coreNodesJSON";
+static NSString * const kCoreLocalNodes = @"KH.coreLocalNodesJSON";
 static NSString * const kCoreSelected = @"KH.coreSelected";
 
 @implementation KHSettings {
@@ -156,6 +157,7 @@ static NSString * const kCoreSelected = @"KH.coreSelected";
     _coreEnabled       = [_defaults objectForKey:[self keyFor:kCoreEnabled]] ? [_defaults boolForKey:[self keyFor:kCoreEnabled]] : NO;
     _coreSubscriptionURL = KHStringValue([_defaults objectForKey:[self keyFor:kCoreSubURL]]);
     _coreNodesJSON     = KHStringValue([_defaults objectForKey:[self keyFor:kCoreNodes]]);
+    _coreLocalNodesJSON = KHStringValue([_defaults objectForKey:[self keyFor:kCoreLocalNodes]]);
     _coreSelected      = KHStringValue([_defaults objectForKey:[self keyFor:kCoreSelected]]);
 
     NSArray *stored = [_defaults arrayForKey:[self keyFor:kProfiles]];
@@ -191,6 +193,7 @@ static NSString * const kCoreSelected = @"KH.coreSelected";
     [_defaults setBool:_coreEnabled forKey:[self keyFor:kCoreEnabled]];
     [_defaults setObject:(_coreSubscriptionURL ?: @"") forKey:[self keyFor:kCoreSubURL]];
     [_defaults setObject:(_coreNodesJSON ?: @"") forKey:[self keyFor:kCoreNodes]];
+    [_defaults setObject:(_coreLocalNodesJSON ?: @"") forKey:[self keyFor:kCoreLocalNodes]];
     [_defaults setObject:(_coreSelected ?: @"") forKey:[self keyFor:kCoreSelected]];
 
     NSMutableArray *raw = [NSMutableArray arrayWithCapacity:_profiles.count];
