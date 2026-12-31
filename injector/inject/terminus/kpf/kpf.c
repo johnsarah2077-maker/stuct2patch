@@ -719,6 +719,53 @@ static int kpf_ane_geometry(KPFContext *c, KPFResult *r) {
 // ---------------------------------------------------------------------------
 // process and sandbox layout
 
+// cs_enforcement_disable: the boot-arg global PE_parse_boot_argn fills at start-up:
+//   adrp/add x0, "cs_enforcement_disable" ; adrp/add x1, cs_enforcement_disable ; ...
+// Walk the instructions next to the string reference for an ADRP(+ADD) into data.
+static void kpf_cs_enforcement(KPFContext *c, KPFResult *r) {
+    KPFCode code;
+    if (!r || r->csEnforcementDisable) return;
+    if (kpf_code(c, &c->kernel, &code)) return;
+    const KPFSegment *text = kpf_segment(&c->kernel, "__TEXT");
+    const KPFSegment *data = kpf_segment(&c->kernel, "__DATA");
+    if (!data) data = kpf_segment(&c->kernel, "__DATA_CONST");
+    uint64_t name = find_cstring(c, text, "cs_enforcement_disable");
+    if (!name || !data) return;
+    for (size_t off = 0; off + 12 <= code.size; off += 4) {
+        uint64_t address = 0;
+        if (adrp_add(code.vmaddr + off, rd32(code.code + off),
+                     rd32(code.code + off + 4), &address) || address != name) continue;
+        uint64_t site = code.vmaddr + off;
+        for (int k = 1; k < 32; ++k) {
+            uint64_t a = site + (uint64_t)k * 4;
+            uint32_t w = insn_at(&code, a), next = insn_at(&code, a + 4);
+            uint64_t target = 0;
+            if (!adrp_add(a, w, next, &target)) {
+                if (target >= data->vmaddr && target < data->vmaddr + data->vmsize &&
+                    target + 4 <= data->vmaddr + data->vmsize) {
+                    r->csEnforcementDisable = target;
+                    return;
+                }
+                continue;
+            }
+            if (!is_adrp(w)) continue;
+            uint64_t imm21 = ((w >> 29) & 3) | (((w >> 5) & 0x7ffff) << 2);
+            uint64_t page = (a & ~0xfffull) + ((uint64_t)sext(imm21, 21) << 12);
+            if (page < data->vmaddr || page >= data->vmaddr + data->vmsize) continue;
+            for (int j = 1; j <= 3; ++j) {
+                uint32_t w2 = insn_at(&code, a + (uint64_t)j * 4);
+                if (is_add_imm64(w2) && ((w2 >> 5) & 0x1f) == (w & 0x1f)) {
+                    uint64_t exact = page + add_imm_value(w2);
+                    if (exact >= data->vmaddr && exact < data->vmaddr + data->vmsize) {
+                        r->csEnforcementDisable = exact;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
 static void kpf_process_layout(KPFContext *c, KPFResult *r) {
     KPFCode code;
     if (kpf_code(c, &c->kernel, &code)) return;
@@ -1052,6 +1099,7 @@ int kpf_derive(const uint8_t *kernelcache, size_t size, KPFResult *result,
     if (kpf_scratch(c, result)) return -1;
     if (kpf_ane_geometry(c, result)) return -1;
     kpf_process_layout(c, result);
+    kpf_cs_enforcement(c, result);
 
     // Every derived address must sit inside the measured image.
     uint64_t low = result->staticKernelBase;

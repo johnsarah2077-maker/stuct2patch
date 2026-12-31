@@ -185,6 +185,9 @@ static NSString *KernelcachePath(NSString *machine, NSString *build) {
     return [NSFileManager.defaultManager fileExistsAtPath:path] ? path : nil;
 }
 
+static uint64_t gCSEnforcementDisable;
+uint64_t krw_cs_enforcement_disable(void) { return gCSEnforcementDisable; }
+
 BOOL krw_process_layout(KRWProcessLayout *layout) {
     static KPFResult result;
     static NSString *resultKey;
@@ -232,6 +235,7 @@ BOOL krw_process_layout(KRWProcessLayout *layout) {
             }
             resultKey = key;
         }
+        gCSEnforcementDisable = result.csEnforcementDisable;
         if (!result.allproc || !result.procROOffset || !result.credLabelOffset) {
             gExtError = @"KPF: process layout not found in this kernel";
             return NO;

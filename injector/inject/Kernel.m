@@ -70,6 +70,22 @@ static uint64_t find_proc(void) {
 uint64_t fc_proc(void) { return gProc; }
 uint64_t fc_task(void) { return gTask; }
 
+// AMFI: set the kernel global cs_enforcement_disable (located in the kernelcache by kpf) so that dyld may load
+// a dylib whose signature does not match the host app - the same switch the cs_enforcement_disable boot-arg sets.
+static void amfi_apply(void) {
+    uint64_t v = krw_cs_enforcement_disable();
+    if (!v) { L(@"[K] cs_enforcement_disable: not found in the kernelcache"); return; }
+    uint64_t live = v + gInfo.kernelSlide, base = live & ~7ull, q = 0;
+    if (fc_kread(base, &q, 8)) { L(@"[K] cs_enforcement_disable: cannot read 0x%llx", base); return; }
+    unsigned shift = (live & 4) ? 32 : 0;
+    uint32_t cur = (uint32_t)(q >> shift);
+    if (cur) { L(@"[K] cs_enforcement_disable at 0x%llx is already %u", live, cur); return; }
+    int e = fc_kwrite64("cs_enforcement_disable", base, q | (1ull << shift), 0);
+    uint64_t chk = 0; uint32_t now = 0;
+    if (!fc_kread(base, &chk, 8)) now = (uint32_t)(chk >> shift);
+    L(@"[K] cs_enforcement_disable at 0x%llx: %s (now %u)", live, e ? "write failed" : "set to 1 ok", now);
+}
+
 int kernel_run(void (*hook)(void)) {
     // The engine's own log: shown as it comes with the launch argument "klog"; else its last lines are kept and
     // shown when the session fails, so that a report of a failure carries them.
@@ -115,7 +131,7 @@ int kernel_run(void (*hook)(void)) {
         gProc = find_proc(); for (int i = 0; i < 4 && !gProc; i++) { usleep(300000); gProc = find_proc(); }
         if (!gProc || fc_kread(gProc + gLayout.procROOffset, &ro, 8) || fc_kread(fc_strip(ro), &back, 8) || fc_kread(fc_strip(ro) + 8, &task, 8) ||
             ((fc_strip(back) ^ gProc) & 0x00ffffffffffffffull) || !kptr(fc_strip(task))) { L(@"[K] RESULT: own proc / task not found (proc 0x%llx ro 0x%llx task 0x%llx)", gProc, ro, task); }
-        else { gTask = fc_strip(task); L(@"[K] %.1f s: proc 0x%llx task 0x%llx", CFAbsoluteTimeGetCurrent() - t0, gProc, gTask); hook(); rc = 0; }
+        else { gTask = fc_strip(task); L(@"[K] %.1f s: proc 0x%llx task 0x%llx", CFAbsoluteTimeGetCurrent() - t0, gProc, gTask); amfi_apply(); hook(); rc = 0; }
     } while (0);
     if (gBulk) { krw_kread_bulk_session_end(); gBulk = 0; }
     int closed = krw_deinit();
