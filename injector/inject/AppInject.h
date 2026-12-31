@@ -17,6 +17,7 @@ NSArray<NSDictionary *> *app_tweaks(NSString *bundle);      // the installed pac
 void tweak_script_set_active(NSString *identifier, BOOL on);
 BOOL tweak_script_is_running(NSString *identifier);
 NSString *app_eval(NSString *code);                         // development: a line of JavaScript in the app entered last (Cmd.m)
+NSString *app_test_inject(void);                            // installs a small JavaScript hook in the app entered last; result as text
 NSString *app_hook_stats(void);
 
 @interface AppsViewController : UITableViewController

@@ -84,9 +84,11 @@ static NSString *arch_name(int a) { return a == 0 ? @"arm64" : a == 1 ? @"arm64e
         p.delegate = self; p.allowsMultipleSelection = YES; [self presentViewController:p animated:YES completion:nil]; return;
     }
     if (_busy) return; _busy = YES; [self reload];
-    app_inject(_app.bundle, ^(NSString *error) { self->_busy = NO; [self reload]; if (!error) return;
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:self->_app.name message:error preferredStyle:UIAlertControllerStyleAlert];
-        [a addAction:[UIAlertAction actionWithTitle:T(@"OK") style:UIAlertActionStyleCancel handler:nil]]; [self presentViewController:a animated:YES completion:nil]; });
+    app_inject(_app.bundle, ^(NSString *error) { self->_busy = NO; [self reload];
+        if (error) { UIAlertController *a = [UIAlertController alertControllerWithTitle:self->_app.name message:error preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:T(@"OK") style:UIAlertActionStyleCancel handler:nil]]; [self presentViewController:a animated:YES completion:nil]; return; }
+        NSString *test = app_test_inject();
+        rl_log(@"[APPS] 注入测试（JS）：%@", test); });
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSArray<NSString *> *before = dylib_list();

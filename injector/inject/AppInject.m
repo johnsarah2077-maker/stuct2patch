@@ -147,3 +147,10 @@ BOOL tweak_script_is_running(NSString *identifier) {
 }
 NSString *app_eval(NSString *code) { return gNow && *gNow->ready ? gNow->eval(code) : @"no app entered"; }
 NSString *app_hook_stats(void) { return gNow && *gNow->ready ? gNow->stats() : @"no app entered"; }
+
+// A small JavaScript hook to prove the engine is alive in the app: when the app shows a view controller,
+// "viewDidAppear:" fires and writes into this app's log.
+NSString *app_test_inject(void) {
+    NSString *js = @"(function(){ try { hook('UIViewController', 'viewDidAppear:', function(self, orig, animated) { orig(animated); log('[inject-test] viewDidAppear hit'); }); return 'ok: hook UIViewController.viewDidAppear:'; } catch (e) { return 'err: ' + e; } })()";
+    return app_eval(js);
+}
