@@ -1,4 +1,6 @@
-# Dylib Injector
+<img src="docs/icon/icon-light.png" width="128" alt="Keyhole">
+
+# Keyhole
 
 **一个把 dylib 注入进其它 App 的独立 iOS App。** 在 Apps 里选一个 App，导入并勾选 dylib，点 Inject：内核读写通道进入目标 App 进程、放一小段 engine 进去，再在 App 里把 dylib `dlopen` 起来。
 

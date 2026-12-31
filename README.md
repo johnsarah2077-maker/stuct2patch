@@ -1,4 +1,6 @@
-# Dylib Injector
+<img src="docs/icon/icon-light.png" width="128" alt="Keyhole">
+
+# Keyhole
 
 **A standalone iOS app that loads dylibs into other apps.** Pick an app, choose one or more dylibs, tap Inject: the app is entered through the kernel read/write primitive, a small engine is placed in its process, and the dylibs are `dlopen`ed inside it.
 
