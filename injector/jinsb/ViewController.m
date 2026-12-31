@@ -45,7 +45,7 @@ NSString *app_log_text(void) { if (!gLog) return @""; @synchronized (gLog) { ret
 
 @implementation MainViewController { UITextView *_tv; BOOL _busy; }
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.title = @"jinsb"; self.view.backgroundColor = UIColor.systemBackgroundColor;
+    [super viewDidLoad]; self.view.backgroundColor = UIColor.systemBackgroundColor;
     _tv = [[UITextView alloc] initWithFrame:self.view.bounds]; _tv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _tv.editable = NO; _tv.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular]; [self.view addSubview:_tv];
     self.navigationItem.rightBarButtonItems = @[
