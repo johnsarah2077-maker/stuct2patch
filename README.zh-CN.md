@@ -31,7 +31,7 @@ GitHub Actions（`.github/workflows/injector.yml`，macOS runner）出 **未签�
 
 本机：
 
-    TEAM=<team id> BID=com.sociart.dylibinjector ./build.sh
+    TEAM=<team id> BID=com.sociart.keyhole ./build.sh
 
 ## 目录
 

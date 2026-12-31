@@ -31,7 +31,7 @@ GitHub Actions (`.github/workflows/injector.yml`, macOS runner) builds an **unsi
 
 Locally (`build.sh`):
 
-    TEAM=<team id> BID=com.sociart.dylibinjector ./build.sh
+    TEAM=<team id> BID=com.sociart.keyhole ./build.sh
 
 ## Layout
 
