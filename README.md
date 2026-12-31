@@ -1,6 +1,6 @@
-<img src="docs/icon/icon-light.png" width="128" alt="Keyhole">
+<p align="center"><img src="docs/icon/icon-light.png" width="128" alt="Keyhole"></p>
 
-# Keyhole
+<h1 align="center">Keyhole</h1>
 
 **A standalone iOS app that loads dylibs into other apps.** Pick an app, choose one or more dylibs, tap Inject: the app is entered through the kernel read/write primitive, a small engine is placed in its process, and the dylibs are `dlopen`ed inside it.
 
