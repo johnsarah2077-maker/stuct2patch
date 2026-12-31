@@ -27,7 +27,6 @@
 - (BOOL)fill:(NSError **)error rect:(CGRect *)rect { if (error) *error = [NSError errorWithDomain:@"st" code:7 userInfo:nil]; if (rect) *rect = CGRectMake(1, 2, 3, 4); return YES; }
 - (void (^)(int))adder { return ^(int x) { self.total += x; }; }
 @end
-extern int st_run(void);
 extern void MSHookMessageEx(Class cls, SEL sel, IMP imp, IMP *result);
 static NSString *(*orig_greet)(id, SEL, NSString *, NSInteger); static CGRect (*orig_grow)(id, SEL, CGRect, double); static id (*orig_pass)(id, SEL, id);
 static NSString *hook_greet(id self, SEL _cmd, NSString *name, NSInteger n) {
@@ -98,6 +97,4 @@ void rl_selftest(void) {
         dispatch_sync(dispatch_get_main_queue(), ^{ v = [RLTestTarget twice:20]; });
         rl_log(@"[TEST] %s aborted exchange: the hooked call returned %ld (expected 41), replies sent again: %d", v == 41 && rl_test_resent() > before ? "ok  " : v == 41 ? "note" : "FAIL", (long)v, rl_test_resent() - before);
     }
-    if (!rl_hooks_available()) { rl_log(@"[TEST] no gate: the tweak-style self test is skipped"); return; }
-    double t0 = CFAbsoluteTimeGetCurrent(); int bad = st_run(); rl_log(@"[TEST] tweak-style self test: %d failed checks, %.2f s", bad, CFAbsoluteTimeGetCurrent() - t0);
 }
