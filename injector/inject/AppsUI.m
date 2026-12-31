@@ -100,22 +100,52 @@ static NSString *arch_name(int a) { return a == 0 ? @"arm64" : a == 1 ? @"arm64e
 @end
 
 // ---------------- the apps ----------------
-@implementation AppsViewController { NSArray<TargetApp *> *_apps; }
+@interface AppsViewController () <UISearchResultsUpdating>
+@end
+@implementation AppsViewController { NSArray<TargetApp *> *_all; NSArray<TargetApp *> *_shown; UISearchController *_search; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
-- (void)viewDidLoad { [super viewDidLoad]; self.title = T(@"Apps"); }
+- (void)viewDidLoad {
+    [super viewDidLoad]; self.title = T(@"Apps");
+    _search = [[UISearchController alloc] initWithSearchResultsController:nil];
+    _search.searchResultsUpdater = self; _search.obscuresBackgroundDuringPresentation = NO;
+    _search.searchBar.placeholder = T(@"Search apps");
+    self.navigationItem.searchController = _search; self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    self.definesPresentationContext = YES;
+}
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reload]; }
+- (void)updateSearchResultsForSearchController:(UISearchController *)sc { [self filter]; }
+- (void)filter {
+    NSString *q = [_search.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (!q.length) { _shown = _all; }
+    else {
+        NSMutableArray *m = [NSMutableArray array];
+        for (TargetApp *a in _all) if ([a.name localizedCaseInsensitiveContainsString:q] || [a.bundle localizedCaseInsensitiveContainsString:q]) [m addObject:a];
+        _shown = m;
+    }
+    [self.tableView reloadData];
+}
+static int app_group(TargetApp *a) {
+    if (app_is_running_tweaks(a.bundle)) return 0;          // injected right now
+    return dylib_selected(a.bundle).count ? 1 : 2;           // has dylibs chosen, then the rest
+}
 - (void)reload {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSArray<TargetApp *> *all = app_list();
-        dispatch_async(dispatch_get_main_queue(), ^{ self->_apps = all; [self.tableView reloadData]; }); });
+        NSArray<TargetApp *> *sorted = [all sortedArrayUsingComparator:^NSComparisonResult(TargetApp *x, TargetApp *y) {
+            int gx = app_group(x), gy = app_group(y);
+            if (gx != gy) return gx < gy ? NSOrderedAscending : NSOrderedDescending;
+            return [x.name localizedCaseInsensitiveCompare:y.name];
+        }];
+        dispatch_async(dispatch_get_main_queue(), ^{ self->_all = sorted; [self filter]; });
+    });
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
-- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return _apps.count; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return _shown.count; }
 - (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)s {
-    return !g_rl_ready ? T(@"Tap Inject on the Log tab first.") : (_apps.count ? nil : T(@"No app found"));
+    return !g_rl_ready ? T(@"Tap Inject on the Log tab first.") : (_shown.count ? nil : T(@"No app found"));
 }
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
-    TargetApp *a = _apps[ip.row]; UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    TargetApp *a = _shown[ip.row]; UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.text = a.name; __weak UITableViewCell *shown = cell; cell.imageView.image = app_icon(a.bundle, ^(UIImage *i) { shown.imageView.image = i; });
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator; cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     NSArray<NSString *> *sel = dylib_selected(a.bundle);
@@ -125,7 +155,7 @@ static NSString *arch_name(int a) { return a == 0 ? @"arm64" : a == 1 ? @"arm64e
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
-    AppPageController *page = [[AppPageController alloc] initWithApp:_apps[ip.row]];
+    AppPageController *page = [[AppPageController alloc] initWithApp:_shown[ip.row]];
     [self.navigationController pushViewController:page animated:YES];
 }
 @end
