@@ -1,8 +1,6 @@
 name: Build injector
 
 on:
-  push:
-    branches: [ injector ]
   workflow_dispatch:
 
 permissions:
