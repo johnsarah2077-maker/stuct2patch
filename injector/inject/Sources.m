@@ -7,7 +7,7 @@
 #import <CommonCrypto/CommonDigest.h>
 
 NSString *const SourcesChanged = @"SourcesChanged";
-NSString *const kDefaultSourceURL = @"jinsb://default";
+NSString *const kDefaultSourceURL = @"inject://default";
 static const NSUInteger kMaxIndex = 8 * 1024 * 1024, kMaxPackage = 2 * 1024 * 1024;
 
 static NSString *folder(NSString *name) {
@@ -57,7 +57,7 @@ static void save_list(void) {
 static void load(void) {
     static dispatch_once_t once; dispatch_once(&once, ^{
         gLock = [NSObject new]; gSources = [NSMutableArray array];
-        NSMutableDictionary *own = [@{ @"url": kDefaultSourceURL, @"name": @"jinsb", @"packages": @[] } mutableCopy];
+        NSMutableDictionary *own = [@{ @"url": kDefaultSourceURL, @"name": @"inject", @"packages": @[] } mutableCopy];
         apply_index(own, [NSData dataWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"default_source" ofType:@"json"] ?: @""]);
         [gSources addObject:own];
         for (NSString *url in [NSUserDefaults.standardUserDefaults arrayForKey:@"sources"]) {
@@ -93,7 +93,7 @@ static void fetch(NSString *url, void (^done)(void)) {
         @synchronized (gLock) {
             for (NSMutableDictionary *s in gSources) { if (![s[@"url"] isEqualToString:url]) continue;
                 if (data && apply_index(s, data)) { [s removeObjectForKey:@"error"]; s[@"fetched"] = NSDate.date; [data writeToFile:cache_path(url) atomically:YES]; }
-                else s[@"error"] = !error || [error hasSuffix:@" 404"] ? T(@"not a jinsb source (Cydia and Sileo repos do not work here)") : error; }
+                else s[@"error"] = !error || [error hasSuffix:@" 404"] ? T(@"not a inject source (Cydia and Sileo repos do not work here)") : error; }
         }
         changed(); if (done) done();
     });
@@ -127,8 +127,8 @@ NSDictionary *sources_installed_package(NSString *identifier) {
     NSData *d = [NSData dataWithContentsOfFile:installed_path(identifier)]; NSDictionary *p = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
     return [p isKindOfClass:NSDictionary.class] && [text(p[@"id"]) isEqualToString:identifier] && text(p[@"script"]) ? p : nil;
 }
-// The tweaks for apps that come with jinsb are there from the start: they do nothing until the user injects that app.
-// One that the user removed stays away; one that is there gets the version of this jinsb.
+// The tweaks for apps that come with inject are there from the start: they do nothing until the user injects that app.
+// One that the user removed stays away; one that is there gets the version of this inject.
 static void ready_made(void) {
     static dispatch_once_t once; dispatch_once(&once, ^{
         NSUserDefaults *d = NSUserDefaults.standardUserDefaults; NSMutableArray *given = [([d arrayForKey:@"readyMade"] ?: @[]) mutableCopy]; NSDictionary *own = sources_all().firstObject;
@@ -139,7 +139,7 @@ static void ready_made(void) {
             NSMutableDictionary *m = [p mutableCopy]; m[@"installed"] = @(NSDate.date.timeIntervalSince1970);
             NSData *json = [NSJSONSerialization dataWithJSONObject:m options:0 error:nil]; if (![json writeToFile:installed_path(identifier) atomically:YES]) continue;
             if (!have) rl_tweak_set(identifier, YES); if (first) [given addObject:identifier];
-            rl_log(@"[SOURCES] %@ %@ comes with jinsb", identifier, p[@"version"]);
+            rl_log(@"[SOURCES] %@ %@ comes with inject", identifier, p[@"version"]);
         }
         [d setObject:given forKey:@"readyMade"];
     });

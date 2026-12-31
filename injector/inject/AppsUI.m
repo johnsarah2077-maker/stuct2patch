@@ -11,7 +11,7 @@ static UIImage *fitted(UIImage *i) {
 }
 static UIImage *app_icon(NSString *bundle, void (^later)(UIImage *)) {
     static NSCache *cache; static dispatch_queue_t q; static NSString *dir; static dispatch_once_t once;
-    dispatch_once(&once, ^{ cache = [NSCache new]; q = dispatch_queue_create("jinsb.icons", DISPATCH_QUEUE_SERIAL);
+    dispatch_once(&once, ^{ cache = [NSCache new]; q = dispatch_queue_create("inject.icons", DISPATCH_QUEUE_SERIAL);
         dir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"icons"]; [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil]; });
     UIImage *known = [cache objectForKey:bundle]; if (known) return known;
     dispatch_async(q, ^{ @autoreleasepool {

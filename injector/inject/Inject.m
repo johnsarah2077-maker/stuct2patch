@@ -511,7 +511,7 @@ static uint64_t tstr(const char *s) { return pump_call(&g_pumpA, pump_fn("CFStri
 static int target_alert(void) {
     uint64_t pid = pump_call(&g_pumpA, pump_fn("getpid"), 0), mainq = (uint32_t)pump_call(&g_pumpA, pump_fn("pthread_main_np"), 0);
     STEP("call channel on the target's main queue works (pid %llu, main thread %llu)", pid, mainq);
-    char msg[160]; snprintf(msg, sizeof msg, "Code is running inside %s (pid %llu), called from jinsb (pid %d).", g_target.UTF8String, pid, getpid());
+    char msg[160]; snprintf(msg, sizeof msg, "Code is running inside %s (pid %llu), called from inject (pid %d).", g_target.UTF8String, pid, getpid());
     uint64_t ac = tm(TCLS("UIAlertController"), "alertControllerWithTitle:message:preferredStyle:", 3, tstr("Injection success"), tstr(msg), 1ull);
     uint64_t act = tm(TCLS("UIAlertAction"), "actionWithTitle:style:handler:", 3, tstr("OK"), 0ull, 0ull);
     CHECK(ac && act, "alert objects (0x%llx 0x%llx)", ac, act); tm(ac, "addAction:", 1, act);
@@ -543,7 +543,7 @@ static int bootstrap_main(void) {
 #if !__has_feature(ptrauth_calls)
     CHECK(0, "the app must be built for arm64e");
 #endif
-    CHECK(slice_ok(), "this copy of jinsb lacks the arm64e.x1 part this iPhone needs: your signing tool removed it, use another one");
+    CHECK(slice_ok(), "this copy of inject lacks the arm64e.x1 part this iPhone needs: your signing tool removed it, use another one");
     uint8_t w[WIN]; uint64_t q[3];
     // This task's port table moves when it grows (port_of): make it grow now, to a size the session will not exceed.
     { enum { NP = 2048 }; static mach_port_t ps[NP]; for (int i = 0; i < NP; i++) if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &ps[i])) ps[i] = 0;

@@ -26,19 +26,19 @@ jobs:
         run: |
           set -eo pipefail
           cd injector
-          xcodebuild -project jinsb.xcodeproj -scheme jinsb -configuration Release \
+          xcodebuild -project inject.xcodeproj -scheme inject -configuration Release \
             -sdk iphoneos -derivedDataPath build \
             ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
             PRODUCT_BUNDLE_IDENTIFIER=com.sociart.dylibinjector \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tail -80
-          test -d build/Build/Products/Release-iphoneos/jinsb.app
+          test -d build/Build/Products/Release-iphoneos/inject.app
 
       - name: Package IPA
         run: |
           set -eo pipefail
           cd injector
           rm -rf out && mkdir -p out/Payload
-          cp -R build/Build/Products/Release-iphoneos/jinsb.app out/Payload/
+          cp -R build/Build/Products/Release-iphoneos/inject.app out/Payload/
           (cd out && zip -qry ../DylibInjector-unsigned.ipa Payload)
           ls -lh DylibInjector-unsigned.ipa
 

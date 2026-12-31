@@ -9,7 +9,7 @@
 ## 要求
 
 - **只支持 iOS 27.0 – 27.2.1**；其它系统打开直接全屏遮罩提示不支持。
-- jinsb 支持的内核读写设备（同样范围）。
+- 内核读写原语支持的设备（同样范围）。
 
 ## 用法
 
@@ -37,11 +37,11 @@ GitHub Actions（`.github/workflows/injector.yml`，macOS runner）出 **未签�
 
 | 路径 | 内容 |
 |---|---|
-| `injector/jinsb/` | App 主体（Xcode 工程 `injector/jinsb.xcodeproj`，scheme `jinsb`） |
-| `injector/jinsb/AppEngine/` | 每个 App 一份的 engine 拷贝（由 `tools/make_app_engine.py` 生成） |
-| `injector/jinsb/DylibStore.*` | `Documents/Dylibs` 里的 dylib 与按 App 的选择 |
-| `injector/jinsb/DylibLoad.m` | 在目标 App 里 `dlopen` |
-| `injector/jinsb/terminus/` | 内核读写（Terminus） |
+| `injector/inject/` | App 主体（Xcode 工程 `injector/inject.xcodeproj`，scheme `inject`） |
+| `injector/inject/AppEngine/` | 每个 App 一份的 engine 拷贝（由 `tools/make_app_engine.py` 生成） |
+| `injector/inject/DylibStore.*` | `Documents/Dylibs` 里的 dylib 与按 App 的选择 |
+| `injector/inject/DylibLoad.m` | 在目标 App 里 `dlopen` |
+| `injector/inject/terminus/` | 内核读写（Terminus） |
 
 ## 分支
 
@@ -50,4 +50,4 @@ GitHub Actions（`.github/workflows/injector.yml`，macOS runner）出 **未签�
 
 ## 许可
 
-注入器是 jinsb 的 fork，jinsb 基于 Terminus（GPL-3.0），许可文本在 `injector/jinsb/terminus/`。
+注入器是上游项目（上方链接）的 fork，基于 Terminus（GPL-3.0），许可文本在 `injector/inject/terminus/`。

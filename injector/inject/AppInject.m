@@ -93,7 +93,7 @@ static NSString *enter(NSString *bundle) {
     if (!g_rl_ready) return T(@"Tap Inject on the Log tab first.");
     if (engine_of(bundle)) { open_app(bundle, NO); return nil; }
     engine *e = NULL; for (int i = 0; i < NE && !e; i++) if (!gE[i].used) e = &gE[i];
-    if (!e) return T(@"This run of jinsb has entered as many apps as it can. Close jinsb, open it again and tap Inject.");
+    if (!e) return T(@"This run of inject has entered as many apps as it can. Close inject, open it again and tap Inject.");
     TargetApp *a = nil; @try { a = describe([(id)rl_getClass("LSApplicationProxy") applicationProxyForIdentifier:bundle]); if (a) locations(a); } @catch (id x) { rl_log(@"[APPS] %@: %@", bundle, x); }
     if (!a.path.length || !a.container.length) return T(@"This app is not installed.");
     if (!pid_of(bundle)) {          // it has to run, asleep behind this app

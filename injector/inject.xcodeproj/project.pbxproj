@@ -7,26 +7,26 @@
 	objects = {
 
 /* Begin PBXFileReference section */
-		008B2D7230A22902003D012B /* jinsb.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "jinsb.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		008B2D7230A22902003D012B /* inject.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "inject.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		008B2D8930A22904003D012B /* Exceptions for "jinsb" folder in "jinsb" target */ = {
+		008B2D8930A22904003D012B /* Exceptions for "inject" folder in "inject" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
 			);
-			target = 008B2D7130A22902003D012B /* jinsb */;
+			target = 008B2D7130A22902003D012B /* inject */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		008B2D7430A22902003D012B /* jinsb */ = {
+		008B2D7430A22902003D012B /* inject */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				008B2D8930A22904003D012B /* Exceptions for "jinsb" folder in "jinsb" target */,
+				008B2D8930A22904003D012B /* Exceptions for "inject" folder in "inject" target */,
 			);
-			path = "jinsb";
+			path = "inject";
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -45,7 +45,7 @@
 		008B2D6930A22902003D012B = {
 			isa = PBXGroup;
 			children = (
-				008B2D7430A22902003D012B /* jinsb */,
+				008B2D7430A22902003D012B /* inject */,
 				008B2D7330A22902003D012B /* Products */,
 			);
 			sourceTree = "<group>";
@@ -53,7 +53,7 @@
 		008B2D7330A22902003D012B /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				008B2D7230A22902003D012B /* jinsb.app */,
+				008B2D7230A22902003D012B /* inject.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -61,9 +61,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		008B2D7130A22902003D012B /* jinsb */ = {
+		008B2D7130A22902003D012B /* inject */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 008B2D8A30A22904003D012B /* Build configuration list for PBXNativeTarget "jinsb" */;
+			buildConfigurationList = 008B2D8A30A22904003D012B /* Build configuration list for PBXNativeTarget "inject" */;
 			buildPhases = (
 				008B2D6E30A22902003D012B /* Sources */,
 				008B2D6F30A22902003D012B /* Frameworks */,
@@ -74,13 +74,13 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
-				008B2D7430A22902003D012B /* jinsb */,
+				008B2D7430A22902003D012B /* inject */,
 			);
-			name = "jinsb";
+			name = "inject";
 			packageProductDependencies = (
 			);
-			productName = "jinsb";
-			productReference = 008B2D7230A22902003D012B /* jinsb.app */;
+			productName = "inject";
+			productReference = 008B2D7230A22902003D012B /* inject.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -97,7 +97,7 @@
 					};
 				};
 			};
-			buildConfigurationList = 008B2D6D30A22902003D012B /* Build configuration list for PBXProject "jinsb" */;
+			buildConfigurationList = 008B2D6D30A22902003D012B /* Build configuration list for PBXProject "inject" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -112,7 +112,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				008B2D7130A22902003D012B /* jinsb */,
+				008B2D7130A22902003D012B /* inject */,
 			);
 		};
 /* End PBXProject section */
@@ -146,7 +146,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "jinsb/Info.plist";
+				INFOPLIST_FILE = "inject/Info.plist";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UIFileSharingEnabled = YES;
@@ -160,30 +160,30 @@
 				);
 				MARKETING_VERSION = 2.0;
 				HEADER_SEARCH_PATHS = (
-					"$(SRCROOT)/jinsb",
-					"$(SRCROOT)/jinsb/terminus/krw",
-					"$(SRCROOT)/jinsb/terminus/kaslr",
-					"$(SRCROOT)/jinsb/terminus/kpf",
-					"$(SRCROOT)/jinsb/terminus/third_party/libgrabkernel2/include",
-					"$(SRCROOT)/jinsb/terminus/third_party/partial/include",
+					"$(SRCROOT)/inject",
+					"$(SRCROOT)/inject/terminus/krw",
+					"$(SRCROOT)/inject/terminus/kaslr",
+					"$(SRCROOT)/inject/terminus/kpf",
+					"$(SRCROOT)/inject/terminus/third_party/libgrabkernel2/include",
+					"$(SRCROOT)/inject/terminus/third_party/partial/include",
 				);
 				OTHER_LDFLAGS = (
 					"-lc++",
 					"-lcompression",
-					"-Wl,-sectcreate,__HWX,__read,$(SRCROOT)/jinsb/terminus/resources/read_template.hwx",
-					"-Wl,-sectcreate,__HWX,__read_h12,$(SRCROOT)/jinsb/terminus/resources/read_h12_template.hwx",
-					"-Wl,-sectcreate,__HWX,__read_h13,$(SRCROOT)/jinsb/terminus/resources/read_h13_template.hwx",
-					"-Wl,-sectcreate,__HWX,__read_s6,$(SRCROOT)/jinsb/terminus/resources/read_s6_template.hwx",
-					"-Wl,-sectcreate,__HWX,__read_s9,$(SRCROOT)/jinsb/terminus/resources/read_s9_template.hwx",
-					"-Wl,-sectcreate,__HWX,__write_exact6,$(SRCROOT)/jinsb/terminus/resources/write_exact6_template.hwx",
-					"-Wl,-sectcreate,__HWX,__write_max,$(SRCROOT)/jinsb/terminus/resources/write_max_template.hwx",
-					"-Wl,-sectcreate,__HWX,__zero,$(SRCROOT)/jinsb/terminus/resources/zero_template.hwx",
-					"-Wl,-sectcreate,__HWX,__zero_h12,$(SRCROOT)/jinsb/terminus/resources/zero_h12_template.hwx",
-					"-Wl,-sectcreate,__HWX,__zero_h18,$(SRCROOT)/jinsb/terminus/resources/zero_h18_template.hwx",
-					"-Wl,-sectcreate,__HWX,__zero_s6,$(SRCROOT)/jinsb/terminus/resources/zero_s6_template.hwx",
-					"-Wl,-sectcreate,__HWX,__zero_s9,$(SRCROOT)/jinsb/terminus/resources/zero_s9_template.hwx",
+					"-Wl,-sectcreate,__HWX,__read,$(SRCROOT)/inject/terminus/resources/read_template.hwx",
+					"-Wl,-sectcreate,__HWX,__read_h12,$(SRCROOT)/inject/terminus/resources/read_h12_template.hwx",
+					"-Wl,-sectcreate,__HWX,__read_h13,$(SRCROOT)/inject/terminus/resources/read_h13_template.hwx",
+					"-Wl,-sectcreate,__HWX,__read_s6,$(SRCROOT)/inject/terminus/resources/read_s6_template.hwx",
+					"-Wl,-sectcreate,__HWX,__read_s9,$(SRCROOT)/inject/terminus/resources/read_s9_template.hwx",
+					"-Wl,-sectcreate,__HWX,__write_exact6,$(SRCROOT)/inject/terminus/resources/write_exact6_template.hwx",
+					"-Wl,-sectcreate,__HWX,__write_max,$(SRCROOT)/inject/terminus/resources/write_max_template.hwx",
+					"-Wl,-sectcreate,__HWX,__zero,$(SRCROOT)/inject/terminus/resources/zero_template.hwx",
+					"-Wl,-sectcreate,__HWX,__zero_h12,$(SRCROOT)/inject/terminus/resources/zero_h12_template.hwx",
+					"-Wl,-sectcreate,__HWX,__zero_h18,$(SRCROOT)/inject/terminus/resources/zero_h18_template.hwx",
+					"-Wl,-sectcreate,__HWX,__zero_s6,$(SRCROOT)/inject/terminus/resources/zero_s6_template.hwx",
+					"-Wl,-sectcreate,__HWX,__zero_s9,$(SRCROOT)/inject/terminus/resources/zero_s9_template.hwx",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.jinsb;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sociart.dylibinjector;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -199,7 +199,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = "jinsb/Info.plist";
+				INFOPLIST_FILE = "inject/Info.plist";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UIFileSharingEnabled = YES;
@@ -213,30 +213,30 @@
 				);
 				MARKETING_VERSION = 2.0;
 				HEADER_SEARCH_PATHS = (
-					"$(SRCROOT)/jinsb",
-					"$(SRCROOT)/jinsb/terminus/krw",
-					"$(SRCROOT)/jinsb/terminus/kaslr",
-					"$(SRCROOT)/jinsb/terminus/kpf",
-					"$(SRCROOT)/jinsb/terminus/third_party/libgrabkernel2/include",
-					"$(SRCROOT)/jinsb/terminus/third_party/partial/include",
+					"$(SRCROOT)/inject",
+					"$(SRCROOT)/inject/terminus/krw",
+					"$(SRCROOT)/inject/terminus/kaslr",
+					"$(SRCROOT)/inject/terminus/kpf",
+					"$(SRCROOT)/inject/terminus/third_party/libgrabkernel2/include",
+					"$(SRCROOT)/inject/terminus/third_party/partial/include",
 				);
 				OTHER_LDFLAGS = (
 					"-lc++",
 					"-lcompression",
-					"-Wl,-sectcreate,__HWX,__read,$(SRCROOT)/jinsb/terminus/resources/read_template.hwx",
-					"-Wl,-sectcreate,__HWX,__read_h12,$(SRCROOT)/jinsb/terminus/resources/read_h12_template.hwx",
-					"-Wl,-sectcreate,__HWX,__read_h13,$(SRCROOT)/jinsb/terminus/resources/read_h13_template.hwx",
-					"-Wl,-sectcreate,__HWX,__read_s6,$(SRCROOT)/jinsb/terminus/resources/read_s6_template.hwx",
-					"-Wl,-sectcreate,__HWX,__read_s9,$(SRCROOT)/jinsb/terminus/resources/read_s9_template.hwx",
-					"-Wl,-sectcreate,__HWX,__write_exact6,$(SRCROOT)/jinsb/terminus/resources/write_exact6_template.hwx",
-					"-Wl,-sectcreate,__HWX,__write_max,$(SRCROOT)/jinsb/terminus/resources/write_max_template.hwx",
-					"-Wl,-sectcreate,__HWX,__zero,$(SRCROOT)/jinsb/terminus/resources/zero_template.hwx",
-					"-Wl,-sectcreate,__HWX,__zero_h12,$(SRCROOT)/jinsb/terminus/resources/zero_h12_template.hwx",
-					"-Wl,-sectcreate,__HWX,__zero_h18,$(SRCROOT)/jinsb/terminus/resources/zero_h18_template.hwx",
-					"-Wl,-sectcreate,__HWX,__zero_s6,$(SRCROOT)/jinsb/terminus/resources/zero_s6_template.hwx",
-					"-Wl,-sectcreate,__HWX,__zero_s9,$(SRCROOT)/jinsb/terminus/resources/zero_s9_template.hwx",
+					"-Wl,-sectcreate,__HWX,__read,$(SRCROOT)/inject/terminus/resources/read_template.hwx",
+					"-Wl,-sectcreate,__HWX,__read_h12,$(SRCROOT)/inject/terminus/resources/read_h12_template.hwx",
+					"-Wl,-sectcreate,__HWX,__read_h13,$(SRCROOT)/inject/terminus/resources/read_h13_template.hwx",
+					"-Wl,-sectcreate,__HWX,__read_s6,$(SRCROOT)/inject/terminus/resources/read_s6_template.hwx",
+					"-Wl,-sectcreate,__HWX,__read_s9,$(SRCROOT)/inject/terminus/resources/read_s9_template.hwx",
+					"-Wl,-sectcreate,__HWX,__write_exact6,$(SRCROOT)/inject/terminus/resources/write_exact6_template.hwx",
+					"-Wl,-sectcreate,__HWX,__write_max,$(SRCROOT)/inject/terminus/resources/write_max_template.hwx",
+					"-Wl,-sectcreate,__HWX,__zero,$(SRCROOT)/inject/terminus/resources/zero_template.hwx",
+					"-Wl,-sectcreate,__HWX,__zero_h12,$(SRCROOT)/inject/terminus/resources/zero_h12_template.hwx",
+					"-Wl,-sectcreate,__HWX,__zero_h18,$(SRCROOT)/inject/terminus/resources/zero_h18_template.hwx",
+					"-Wl,-sectcreate,__HWX,__zero_s6,$(SRCROOT)/inject/terminus/resources/zero_s6_template.hwx",
+					"-Wl,-sectcreate,__HWX,__zero_s9,$(SRCROOT)/inject/terminus/resources/zero_s9_template.hwx",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.example.jinsb;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sociart.dylibinjector;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -365,7 +365,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		008B2D6D30A22902003D012B /* Build configuration list for PBXProject "jinsb" */ = {
+		008B2D6D30A22902003D012B /* Build configuration list for PBXProject "inject" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				008B2D8D30A22904003D012B /* Debug */,
@@ -374,7 +374,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		008B2D8A30A22904003D012B /* Build configuration list for PBXNativeTarget "jinsb" */ = {
+		008B2D8A30A22904003D012B /* Build configuration list for PBXNativeTarget "inject" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				008B2D8B30A22904003D012B /* Debug */,

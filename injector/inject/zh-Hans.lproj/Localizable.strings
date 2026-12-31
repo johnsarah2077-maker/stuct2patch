@@ -40,7 +40,7 @@
 "Cancel" = "取消";
 "Pull down to check the sources again. Swipe a source to remove it; its installed tweaks stay." = "下拉可刷新源。左滑可移除源，已安装的插件会保留。";
 "Not usable: %@" = "无法使用：%@";
-"not a jinsb source (Cydia and Sileo repos do not work here)" = "不是 jinsb 源（Cydia 和 Sileo 源不适用）";
+"not a inject source (Cydia and Sileo repos do not work here)" = "不是 inject 源（Cydia 和 Sileo 源不适用）";
 "%lu tweak" = "%lu 个插件";
 "%lu tweaks" = "%lu 个插件";
 "That is not a web address." = "这不是有效的网址。";
@@ -95,9 +95,9 @@
 "Tap Inject on the Log tab first." = "请先在日志标签页点按“注入”。";
 "The app could not be prepared, see the Log tab. Close it, open it again and try once more." = "无法准备该应用，请查看日志。请关闭并重新打开该应用，然后再试一次。";
 "The app could not be started. Open it once, come back and try again." = "无法启动该应用。请先打开一次，再返回重试。";
-"The tweaks stay until the app is closed. Keep jinsb open in the background." = "插件在应用关闭前一直有效。请让 jinsb 保持在后台运行。";
+"The tweaks stay until the app is closed. Keep inject open in the background." = "插件在应用关闭前一直有效。请让 inject 保持在后台运行。";
 "This app is not installed." = "未安装此应用。";
-"This run of jinsb has entered as many apps as it can. Close jinsb, open it again and tap Inject." = "本次运行可注入的应用数量已达上限。请关闭 jinsb，重新打开后点按“注入”。";
+"This run of inject has entered as many apps as it can. Close inject, open it again and tap Inject." = "本次运行可注入的应用数量已达上限。请关闭 inject，重新打开后点按“注入”。";
 "Tweaks for apps come from the Sources tab." = "应用插件可在“源”标签页获取。";
 "With tweaks" = "有插件的应用";
 "running" = "运行中";

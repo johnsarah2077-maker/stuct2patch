@@ -1,4 +1,4 @@
-# jinsb
+# inject
 
 iOS 27.0 - 27.2.1, and the betas from 27.0 beta 3 to 27.2.
 
@@ -48,8 +48,8 @@ A source of your own: `source_template/`.
 ## Build
 
     TEAM=<team id> BID=<bundle id> ./build.sh
-    tools/make_fat.sh build/Build/Products/Debug-iphoneos/jinsb.app out     # one app for every device
+    tools/make_fat.sh build/Build/Products/Debug-iphoneos/inject.app out     # one app for every device
 
 ## Licence
 
-terminus is GPL-3.0. Its third-party parts and the tweak sources keep their own licences. `jinsb/Cylinder` is from [ios-cylinder](https://github.com/vishalvinjapuri/ios-cylinder) (AGPL-3.0), with Lua (MIT) and the effect scripts of Cylinder and Cylinder Reborn (MIT); the licence texts are in that folder.
+terminus is GPL-3.0. Its third-party parts and the tweak sources keep their own licences. `inject/Cylinder` is from [ios-cylinder](https://github.com/vishalvinjapuri/ios-cylinder) (AGPL-3.0), with Lua (MIT) and the effect scripts of Cylinder and Cylinder Reborn (MIT); the licence texts are in that folder.

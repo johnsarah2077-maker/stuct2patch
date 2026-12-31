@@ -23,9 +23,9 @@ void app_log(const char *line) {
     static dispatch_once_t once; dispatch_once(&once, ^{ gLog = [NSMutableString string]; });
     static pthread_mutex_t fl = PTHREAD_MUTEX_INITIALIZER; pthread_mutex_lock(&fl);
     if (gLogFile && ftell(gLogFile) > LOG_MAX) { fclose(gLogFile); gLogFile = NULL; }
-    if (!gLogFile) {        // a log that has grown too large becomes jinsb_log_old.txt, in place of the one before it
-        NSString *f = [Docs() stringByAppendingPathComponent:@"jinsb_log.txt"]; struct stat st;
-        if (!stat(f.fileSystemRepresentation, &st) && st.st_size > LOG_MAX) rename(f.fileSystemRepresentation, [Docs() stringByAppendingPathComponent:@"jinsb_log_old.txt"].fileSystemRepresentation);
+    if (!gLogFile) {        // a log that has grown too large becomes inject_log_old.txt, in place of the one before it
+        NSString *f = [Docs() stringByAppendingPathComponent:@"inject_log.txt"]; struct stat st;
+        if (!stat(f.fileSystemRepresentation, &st) && st.st_size > LOG_MAX) rename(f.fileSystemRepresentation, [Docs() stringByAppendingPathComponent:@"inject_log_old.txt"].fileSystemRepresentation);
         gLogFile = fopen(f.fileSystemRepresentation, "a"); if (gLogFile) fseek(gLogFile, 0, SEEK_END); }
     // lines of the injection are forced to disk: after a kernel panic they are the only record of how far it got
     if (gLogFile) {         // the time, once a minute, on a line of its own
@@ -33,7 +33,7 @@ void app_log(const char *line) {
         if (atomic_exchange(&last, m) != m) { struct tm tm; localtime_r(&now, &tm); char t[48]; strftime(t, sizeof t, "[TIME] %Y-%m-%d %H:%M", &tm); fprintf(gLogFile, "%s\n", t); } }
     if (gLogFile) { fprintf(gLogFile, "%s\n", line); fflush(gLogFile); if (!strncmp(line, "[INJ]", 5) || !strncmp(line, "[HOOK]", 6) || !strncmp(line, "[K]", 3) || !strncmp(line, "===", 3)) fcntl(fileno(gLogFile), F_FULLFSYNC); }
     pthread_mutex_unlock(&fl);
-    NSLog(@"[jinsb] %s", line);
+    NSLog(@"[inject] %s", line);
     NSString *s = [NSString stringWithUTF8String:line] ?: @"(non-utf8 line)";
     @synchronized (gLog) { [gLog appendFormat:@"%@\n", s]; if (gLog.length > 1500000) [gLog deleteCharactersInRange:NSMakeRange(0, 500000)]; }
     dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:AppLogDidChange object:nil]; });
@@ -62,7 +62,7 @@ NSString *app_log_text(void) { if (!gLog) return @""; @synchronized (gLog) { ret
         if (g_rl_ready && !g_rl_keepalive && !g_inj_local) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ rl_hooks_install_pending(); }); }];
     NSArray *args = NSProcessInfo.processInfo.arguments;
     { extern const void *_dyld_get_shared_cache_range(size_t *length); size_t len = 0; const void *b = _dyld_get_shared_cache_range(&len);
-      rl_log(@"[INJ] jinsb %@, this app's shared cache: 0x%llx (slide 0x%llx, %zu MB)", [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"], (uint64_t)b, (uint64_t)b - 0x180000000ull, len >> 20); }
+      rl_log(@"[INJ] inject %@, this app's shared cache: 0x%llx (slide 0x%llx, %zu MB)", [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"], (uint64_t)b, (uint64_t)b - 0x180000000ull, len >> 20); }
     { extern int g_local_handoff; g_local_handoff = [args containsObject:@"handoff"]; }
     { extern int g_pump_loop; g_pump_loop = [args containsObject:@"pumploop"]; }
     if ([args containsObject:@"local"]) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{      // loopback: everything inside this app
@@ -78,7 +78,7 @@ NSString *app_log_text(void) { if (!gLog) return @""; @synchronized (gLog) { ret
 - (void)respring { CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication); respring_present(self); }
 // The log file holds the earlier runs too: after a freeze or a restart it is the only record of the run that failed.
 - (void)shareLog:(UIBarButtonItem *)item {
-    NSURL *file = [NSURL fileURLWithPath:[Docs() stringByAppendingPathComponent:@"jinsb_log.txt"]];
+    NSURL *file = [NSURL fileURLWithPath:[Docs() stringByAppendingPathComponent:@"inject_log.txt"]];
     UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[file] applicationActivities:nil];
     share.popoverPresentationController.barButtonItem = item; [self presentViewController:share animated:YES completion:nil];
 }
