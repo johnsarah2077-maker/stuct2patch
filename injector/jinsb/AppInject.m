@@ -18,7 +18,7 @@ extern void app_log(const char *line);
 // ---------------- the engines ----------------
 #define ENGINE(n) \
     extern void ae##n##_inject_set_target(NSString *, NSString *, NSString *, int); extern int ae##n##_inject_bootstrap(void), ae##n##_inject_app_channel(void), ae##n##_rl_start(void), ae##n##_g_rl_ready, ae##n##_g_inj_armed; \
-    extern void ae##n##_script_set_active(NSString *, BOOL); extern BOOL ae##n##_script_is_running(NSString *); extern NSString *ae##n##_script_eval(NSString *), *ae##n##_rl_hook_stats(void); extern dispatch_queue_t ae##n##_rl_tweak_queue(void); extern int ae##n##_inj_target_alive(void);
+    extern void ae##n##_script_set_active(NSString *, BOOL); extern BOOL ae##n##_script_is_running(NSString *); extern NSString *ae##n##_script_eval(NSString *), *ae##n##_rl_hook_stats(void); extern dispatch_queue_t ae##n##_rl_tweak_queue(void); extern int ae##n##_inj_target_alive(void); \
     extern int ae##n##_rl_load_dylib(const char *, char *, size_t);
 ENGINE(1) ENGINE(2) ENGINE(3)
 typedef struct {
